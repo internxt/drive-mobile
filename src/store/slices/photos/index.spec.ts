@@ -1792,6 +1792,55 @@ describe('photos slice', () => {
       expect(mockRetryIncompleteBursts).toHaveBeenCalled();
     });
 
+    test('when retrying the incomplete bursts fails unexpectedly, then the new photos are still uploaded and the cycle finishes', async () => {
+      mockPhotosLocalDB.getPendingAssets.mockResolvedValueOnce([{ assetId: 'a1', status: 'pending' }] as never);
+      mockScanner.getAssetsByIds.mockResolvedValue([{ id: 'a1', modificationTime: 1 }] as never);
+      mockRetryIncompleteBursts.mockRejectedValueOnce(new Error('burst retry failed'));
+      const store = makeStore();
+      store.dispatch(
+        photosSlice.actions.setState({
+          enabled: true,
+          permissionStatus: 'granted',
+          deviceId: 'device-1',
+          photosBucket: 'photos-bucket-1',
+          networkCondition: 'wifi-and-data',
+        }),
+      );
+
+      await store.dispatch(runUploadThunk());
+
+      expect(mockUploadQueue.start).toHaveBeenCalledWith(
+        [expect.objectContaining({ asset: expect.objectContaining({ id: 'a1' }) })],
+        'device-1',
+        'photos-bucket-1',
+        expect.any(Object),
+      );
+      expect(store.getState().photos.syncStatus).toBe('synced');
+    });
+
+    test('when retrying the incomplete bursts fails after backup is paused, then backup stays paused', async () => {
+      mockPhotosLocalDB.getPendingAssets.mockResolvedValue([{ assetId: 'a1', status: 'pending' }] as never);
+      const store = makeStore();
+      store.dispatch(
+        photosSlice.actions.setState({
+          enabled: true,
+          permissionStatus: 'granted',
+          deviceId: 'device-1',
+          photosBucket: 'photos-bucket-1',
+          networkCondition: 'wifi-and-data',
+        }),
+      );
+      mockRetryIncompleteBursts.mockImplementationOnce(async () => {
+        await store.dispatch(pauseBackupThunk());
+        throw new Error('burst retry failed');
+      });
+
+      await store.dispatch(runUploadThunk());
+
+      expect(store.getState().photos.isPaused).toBe(true);
+      expect(store.getState().photos.syncStatus).toBe('paused');
+    });
+
     describe('Live Photos whose video is missing or outdated in Drive', () => {
       const makeUploadReadyStore = () => {
         const store = makeStore();
@@ -1909,6 +1958,29 @@ describe('photos slice', () => {
 
         expect(mockEvictCachedPairedVideo).not.toHaveBeenCalled();
         expect(mockCloudBrowser.queueMonthBackfill).toHaveBeenCalledWith('device-1', 1000, expect.any(String));
+      });
+
+      test('when retrying the Live Photo videos fails unexpectedly, then the backup cycle still finishes and uploads the manifest', async () => {
+        mockPhotosLocalDB.getIncompleteLivePhotos
+          .mockResolvedValueOnce([{ assetId: 'live-1' }] as never)
+          .mockResolvedValue([] as never);
+        mockPhotosLocalDB.getPendingAssets
+          .mockResolvedValueOnce([{ assetId: 'a1', status: 'pending' }] as never)
+          .mockResolvedValue([] as never);
+        mockScanner.getAssetsByIds.mockResolvedValue([{ id: 'a1', modificationTime: 1 }] as never);
+        const store = makeUploadReadyStore();
+        mockUploadQueue.start.mockImplementationOnce(async (_jobs, _deviceId, _photosBucket, callbacks) => {
+          store.dispatch(photosSlice.actions.setAssetUploadProgress({ assetId: 'a2', progress: 0.5 }));
+          await callbacks.onAssetDone?.('a1', { photoUuid: 'u1' } as never, 1);
+        });
+        mockRetryIncompleteLivePhotos.mockRejectedValueOnce(new Error('video retry failed'));
+
+        await store.dispatch(runUploadThunk());
+
+        expect(mockRetryIncompleteLivePhotos).toHaveBeenCalled();
+        expect(store.getState().photos.syncStatus).toBe('synced');
+        expect(store.getState().photos.uploadProgressById).toEqual({});
+        expect(mockPhotoSyncManifestService.uploadManifest).toHaveBeenCalledWith('device-1', 'photos-bucket-1');
       });
     });
   });

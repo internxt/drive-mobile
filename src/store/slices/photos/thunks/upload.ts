@@ -337,16 +337,20 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
       // BURST: retry incomplete burst members before the main queue so the user sees the result
       // immediately (e.g. after granting full Photos access), without waiting for all pending assets.
       if (isIOS && !getState().photos.isPaused) {
-        const completedBursts = await retryIncompleteBursts({
-          deviceId,
-          photosBucket,
-          signal: uploadCycleAbortSignal,
-          uploadMember: uploadSingleFile,
-          onBurstEvent: applyBurstEvent,
-        });
-        for (let i = 0; i < completedBursts; i++) {
-          dispatch(photosSlice.actions.incrementSessionUploadedAssets());
-          dispatch(photosSlice.actions.incrementTotalAssetsUploaded());
+        try {
+          const completedBursts = await retryIncompleteBursts({
+            deviceId,
+            photosBucket,
+            signal: uploadCycleAbortSignal,
+            uploadMember: uploadSingleFile,
+            onBurstEvent: applyBurstEvent,
+          });
+          for (let i = 0; i < completedBursts; i++) {
+            dispatch(photosSlice.actions.incrementSessionUploadedAssets());
+            dispatch(photosSlice.actions.incrementTotalAssetsUploaded());
+          }
+        } catch (error) {
+          logger.error('[Upload] Failed to retry the incomplete bursts', error);
         }
       }
 
@@ -391,21 +395,25 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
         !getState().photos.isPaused &&
         getState().photos.disabledReason === null;
       if (canRetryLivePhotos) {
-        const livePhotoRetryResult = await retryIncompleteLivePhotos({
-          incompleteLivePhotos,
-          deviceId,
-          photosBucket,
-          signal: uploadCycleAbortSignal,
-          uploadPairedVideo: uploadCurrentPairedVideo,
-          isQuotaExceededError,
-          onPairedVideoUploaded: ({ creationTime, previousPairedVideoUuid }) =>
-            refreshPairedVideoInCloudIndex(deviceId, creationTime, previousPairedVideoUuid),
-        });
-        for (let i = 0; i < livePhotoRetryResult.completedCount; i++) {
-          dispatch(photosSlice.actions.incrementSessionUploadedAssets());
-        }
-        if (livePhotoRetryResult.isQuotaExceeded) {
-          dispatch(photosSlice.actions.pauseForQuotaExceeded());
+        try {
+          const livePhotoRetryResult = await retryIncompleteLivePhotos({
+            incompleteLivePhotos,
+            deviceId,
+            photosBucket,
+            signal: uploadCycleAbortSignal,
+            uploadPairedVideo: uploadCurrentPairedVideo,
+            isQuotaExceededError,
+            onPairedVideoUploaded: ({ creationTime, previousPairedVideoUuid }) =>
+              refreshPairedVideoInCloudIndex(deviceId, creationTime, previousPairedVideoUuid),
+          });
+          for (let i = 0; i < livePhotoRetryResult.completedCount; i++) {
+            dispatch(photosSlice.actions.incrementSessionUploadedAssets());
+          }
+          if (livePhotoRetryResult.isQuotaExceeded) {
+            dispatch(photosSlice.actions.pauseForQuotaExceeded());
+          }
+        } catch (error) {
+          logger.error('[Upload] Failed to retry the incomplete Live Photos', error);
         }
       }
 
