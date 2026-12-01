@@ -597,6 +597,7 @@ export const photosSlice = createSlice({
 export const photosActions = photosSlice.actions;
 
 const SIGN_OUT_DRAIN_TIMEOUT_MS = 2 * 60 * 1000;
+const SIGN_OUT_CLOUD_INDEX_DRAIN_TIMEOUT_MS = 30 * 1000;
 
 export const signOutThunk = createAsyncThunk<void, void, { state: RootState }>(
   'photos/signOut',
@@ -610,6 +611,10 @@ export const signOutThunk = createAsyncThunk<void, void, { state: RootState }>(
     if (deviceId && photosBucket) {
       await photoSyncManifestService.uploadManifest(deviceId, photosBucket).catch(errorService.reportError);
     }
+
+    await photoCloudBrowser
+      .waitForPendingCloudIndexUpdates(SIGN_OUT_CLOUD_INDEX_DRAIN_TIMEOUT_MS)
+      .catch(errorService.reportError);
 
     await Promise.all([photosLocalDB.reset(), photosLocalDB.resetCloudAssets()]).catch(errorService.reportError);
     dispatch(photosActions.resetState());
