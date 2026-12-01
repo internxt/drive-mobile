@@ -1,5 +1,8 @@
 const TABLE_NAME = 'asset_sync';
 
+const keepForSameRemoteFile = (column: string) =>
+  `CASE WHEN ${TABLE_NAME}.remote_file_id IS excluded.remote_file_id THEN COALESCE(excluded.${column}, ${TABLE_NAME}.${column}) ELSE excluded.${column} END`;
+
 const statements = {
   createTable: `
     CREATE TABLE IF NOT EXISTS ${TABLE_NAME} (
@@ -83,11 +86,11 @@ const statements = {
       synced_at              = excluded.synced_at,
       last_attempt_at        = excluded.last_attempt_at,
       modification_time      = excluded.modification_time,
-      thumbnail_bucket_id    = COALESCE(excluded.thumbnail_bucket_id, ${TABLE_NAME}.thumbnail_bucket_id),
-      thumbnail_bucket_file  = COALESCE(excluded.thumbnail_bucket_file, ${TABLE_NAME}.thumbnail_bucket_file),
-      thumbnail_type         = COALESCE(excluded.thumbnail_type, ${TABLE_NAME}.thumbnail_type),
-      content_file_id        = COALESCE(excluded.content_file_id, ${TABLE_NAME}.content_file_id),
-      bucket                 = COALESCE(excluded.bucket, ${TABLE_NAME}.bucket);
+      thumbnail_bucket_id    = ${keepForSameRemoteFile('thumbnail_bucket_id')},
+      thumbnail_bucket_file  = ${keepForSameRemoteFile('thumbnail_bucket_file')},
+      thumbnail_type         = ${keepForSameRemoteFile('thumbnail_type')},
+      content_file_id        = ${keepForSameRemoteFile('content_file_id')},
+      bucket                 = ${keepForSameRemoteFile('bucket')};
   `,
 
   markSyncedLivePhoto: `
@@ -104,11 +107,11 @@ const statements = {
       is_live_photo               = 1,
       paired_video_remote_file_id = excluded.paired_video_remote_file_id,
       paired_video_status         = excluded.paired_video_status,
-      thumbnail_bucket_id         = COALESCE(excluded.thumbnail_bucket_id, ${TABLE_NAME}.thumbnail_bucket_id),
-      thumbnail_bucket_file       = COALESCE(excluded.thumbnail_bucket_file, ${TABLE_NAME}.thumbnail_bucket_file),
-      thumbnail_type              = COALESCE(excluded.thumbnail_type, ${TABLE_NAME}.thumbnail_type),
-      content_file_id             = COALESCE(excluded.content_file_id, ${TABLE_NAME}.content_file_id),
-      bucket                      = COALESCE(excluded.bucket, ${TABLE_NAME}.bucket);
+      thumbnail_bucket_id         = ${keepForSameRemoteFile('thumbnail_bucket_id')},
+      thumbnail_bucket_file       = ${keepForSameRemoteFile('thumbnail_bucket_file')},
+      thumbnail_type              = ${keepForSameRemoteFile('thumbnail_type')},
+      content_file_id             = ${keepForSameRemoteFile('content_file_id')},
+      bucket                      = ${keepForSameRemoteFile('bucket')};
   `,
 
   // BURST: marks a burst representative as synced with its member uuids (iOS only).
@@ -127,11 +130,11 @@ const statements = {
       burst_id                     = excluded.burst_id,
       burst_member_remote_file_ids = excluded.burst_member_remote_file_ids,
       burst_member_count           = excluded.burst_member_count,
-      thumbnail_bucket_id          = COALESCE(excluded.thumbnail_bucket_id, ${TABLE_NAME}.thumbnail_bucket_id),
-      thumbnail_bucket_file        = COALESCE(excluded.thumbnail_bucket_file, ${TABLE_NAME}.thumbnail_bucket_file),
-      thumbnail_type               = COALESCE(excluded.thumbnail_type, ${TABLE_NAME}.thumbnail_type),
-      content_file_id              = COALESCE(excluded.content_file_id, ${TABLE_NAME}.content_file_id),
-      bucket                       = COALESCE(excluded.bucket, ${TABLE_NAME}.bucket);
+      thumbnail_bucket_id          = ${keepForSameRemoteFile('thumbnail_bucket_id')},
+      thumbnail_bucket_file        = ${keepForSameRemoteFile('thumbnail_bucket_file')},
+      thumbnail_type               = ${keepForSameRemoteFile('thumbnail_type')},
+      content_file_id              = ${keepForSameRemoteFile('content_file_id')},
+      bucket                       = ${keepForSameRemoteFile('bucket')};
   `,
 
   markError: `

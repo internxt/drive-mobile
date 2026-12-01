@@ -64,8 +64,8 @@ export const completeSyncForAsset = async (
 ): Promise<void> => {
   const status = result.burst ? null : await photosLocalDB.getStatus(assetId);
 
-  // Undefined fields here fall back to their existing asset_sync value (COALESCE in
-  // markSynced*'s SQL), not overwritten with null.
+  // Undefined fields here keep their existing asset_sync value only while the remote file is the
+  // same; when it changes, they are cleared (keepForSameRemoteFile in markSynced*'s SQL).
   const thumbnailRefs: SyncedThumbnailRefs = {
     thumbnailBucketId: result.thumbnail?.bucketId,
     thumbnailBucketFile: result.thumbnail?.bucketFile,
