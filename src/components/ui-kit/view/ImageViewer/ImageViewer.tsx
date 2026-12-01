@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Dimensions, Image, View } from 'react-native';
+import { Dimensions, Image, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
@@ -10,7 +10,6 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { useTailwind } from 'tailwind-rn/dist';
 interface ImageViewerProps {
   source: string;
   onTapImage: () => void;
@@ -19,10 +18,10 @@ interface ImageViewerProps {
 }
 
 const SCALE_LIMIT = 25;
+const MIN_SCALE = 1;
 const DEFAULT_EASING = Easing.bezier(0, 0, 0.58, 1);
 
 export const ImageViewer: React.FC<ImageViewerProps> = ({ source, onTapImage, onZoomImage, onImageViewReset }) => {
-  const tailwind = useTailwind();
   const [panEnabled, setPanEnabled] = useState(false);
   const imageRef = useAnimatedRef<Animated.Image>();
   const rotate = useSharedValue(0);
@@ -99,9 +98,7 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({ source, onTapImage, on
     })
     .onUpdate((event) => {
       const newScale = event.scale * savedScale.value;
-      if (newScale <= SCALE_LIMIT && newScale > 1) {
-        scale.value = newScale;
-      }
+      scale.value = Math.min(Math.max(newScale, MIN_SCALE), SCALE_LIMIT);
     })
     .onEnd(() => {
       const currentScale = parseFloat(scale.value.toFixed(2));
@@ -176,12 +173,14 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({ source, onTapImage, on
     .numberOfTaps(2)
     .onEnd(() => {
       if (scale.value === 1) {
+        scheduleOnRN(onZoomImage);
         scheduleOnRN(setPanEnabled, true);
         scale.value = withTiming(scale.value * 2, {
           duration: 150,
           easing: DEFAULT_EASING,
         });
       } else {
+        scheduleOnRN(onImageViewReset);
         scheduleOnRN(setPanEnabled, false);
         scale.value = withTiming(1, {
           duration: 150,
@@ -236,9 +235,9 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({ source, onTapImage, on
   const composedGesture = Gesture.Race(tapGestures, simultaneousGestures);
 
   return (
-    <View style={tailwind('flex-1 overflow-hidden')}>
+    <View className="flex-1 overflow-hidden">
       <GestureDetector gesture={composedGesture}>
-        <Animated.View style={tailwind('flex-1')}>
+        <Animated.View style={styles.fill}>
           <Animated.Image
             ref={imageRef}
             source={{ uri: source }}
@@ -256,3 +255,9 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({ source, onTapImage, on
     </View>
   );
 };
+
+const styles = StyleSheet.create({
+  fill: {
+    flex: 1,
+  },
+});
