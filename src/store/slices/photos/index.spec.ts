@@ -100,6 +100,7 @@ jest.mock('src/services/photos/PhotoCloudBrowser', () => ({
     cleanupOrphanedAssetSync: jest.fn().mockResolvedValue(0),
     recordSyncedAsset: jest.fn().mockResolvedValue(undefined),
     subscribeToCloudIndexUpdates: jest.fn().mockReturnValue(jest.fn()),
+    waitForPendingCloudIndexUpdates: jest.fn().mockResolvedValue(undefined),
   },
 }));
 
@@ -228,6 +229,7 @@ describe('photos slice', () => {
     mockCloudBrowser.syncAllHistory.mockResolvedValue(undefined);
     mockCloudBrowser.syncDeltaChanges.mockResolvedValue(undefined);
     mockCloudBrowser.cleanupOrphanedAssetSync.mockResolvedValue(0);
+    mockCloudBrowser.waitForPendingCloudIndexUpdates.mockResolvedValue(undefined);
     mockCloudBrowser.recordSyncedAsset.mockResolvedValue(undefined);
     mockCloudBrowser.subscribeToCloudIndexUpdates.mockReturnValue(jest.fn());
     // Prevent checkPermissionRevocationThunk from overwriting permissionStatus with undefined
@@ -1012,6 +1014,37 @@ describe('photos slice', () => {
       mockPhotoSyncManifestService.uploadManifest.mockRejectedValue(new Error('network error'));
       const store = makeStore();
       store.dispatch(photosSlice.actions.setState({ deviceId: 'device-1', photosBucket: 'bucket-1' }));
+
+      await store.dispatch(signOutThunk());
+
+      expect(mockPhotosLocalDB.reset).toHaveBeenCalled();
+      expect(mockPhotosLocalDB.resetCloudAssets).toHaveBeenCalled();
+    });
+
+    test('when a month backfill is still pending when sign out starts, then local state is not wiped until it settles', async () => {
+      let releaseBackfill!: () => void;
+      mockCloudBrowser.waitForPendingCloudIndexUpdates.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseBackfill = resolve;
+          }),
+      );
+      const store = makeStore();
+
+      const signOutPromise = store.dispatch(signOutThunk());
+      await flushAsyncWork();
+
+      expect(mockPhotosLocalDB.reset).not.toHaveBeenCalled();
+
+      releaseBackfill();
+      await signOutPromise;
+
+      expect(mockPhotosLocalDB.reset).toHaveBeenCalled();
+    });
+
+    test('when waiting for the pending month backfills fails during sign out, then local state is still wiped', async () => {
+      mockCloudBrowser.waitForPendingCloudIndexUpdates.mockRejectedValueOnce(new Error('backfill failed'));
+      const store = makeStore();
 
       await store.dispatch(signOutThunk());
 

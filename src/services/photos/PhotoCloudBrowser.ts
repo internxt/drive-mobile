@@ -303,8 +303,22 @@ class PhotoCloudBrowserService {
     };
   }
 
-  /** Resolves once every queued month backfill (see `queueMonthBackfill`), including trailing re-runs, has settled. */
-  async waitForPendingCloudIndexUpdates(): Promise<void> {
+  /**
+   * Resolves once every queued month backfill (see `queueMonthBackfill`), including trailing re-runs, has settled.
+   * With `timeoutMs`, resolves after that long even if some backfill has not settled.
+   */
+  async waitForPendingCloudIndexUpdates(timeoutMs?: number): Promise<void> {
+    if (timeoutMs === undefined) {
+      return this.drainMonthBackfills();
+    }
+    let timeoutHandle: ReturnType<typeof setTimeout>;
+    const timedOut = new Promise<void>((resolve) => {
+      timeoutHandle = setTimeout(resolve, timeoutMs);
+    });
+    return Promise.race([this.drainMonthBackfills().finally(() => clearTimeout(timeoutHandle)), timedOut]);
+  }
+
+  private async drainMonthBackfills(): Promise<void> {
     while (this.inFlightMonthBackfills.size > 0) {
       await Promise.all(this.inFlightMonthBackfills.values());
     }
