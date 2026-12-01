@@ -1,8 +1,7 @@
 import { Image as ExpoImage } from 'expo-image';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { logger } from 'src/services/common';
-import { useTailwind } from 'tailwind-rn';
 import { VideoViewer } from '../../../components/photos/VideoViewer/VideoViewer';
 import { ImageViewer } from '../../../components/ui-kit/view/ImageViewer/ImageViewer';
 import { TimelinePhotoItem } from '../../PhotosScreen/types';
@@ -27,13 +26,12 @@ const ThumbnailFallback = ({
   mediaLabel,
   containerClassName,
 }: ThumbnailFallbackProps): JSX.Element => {
-  const tailwind = useTailwind();
   return (
-    <View style={tailwind(containerClassName)}>
+    <View className={containerClassName}>
       {thumbnailSource ? (
         <ExpoImage
           source={thumbnailSource}
-          style={tailwind('w-full h-full')}
+          style={styles.fillImage}
           contentFit="contain"
           onError={(e) =>
             logger.error(
@@ -42,7 +40,7 @@ const ThumbnailFallback = ({
           }
         />
       ) : null}
-      {isLoading ? <ActivityIndicator style={tailwind('absolute')} color="white" size="large" /> : null}
+      {isLoading ? <ActivityIndicator className="absolute" color="white" size="large" /> : null}
     </View>
   );
 };
@@ -141,7 +139,6 @@ export const PreviewPage = ({
   onVideoEnd,
   videoResetKey,
 }: PreviewPageProps): JSX.Element => {
-  const tailwind = useTailwind();
   const { width: screenWidth } = useWindowDimensions();
   const { uri, thumbnailUri, isLoading } = usePreviewSource(item, isScrubbing);
   useCloudThumbnailBackfill(item, uri);
@@ -177,7 +174,7 @@ export const PreviewPage = ({
   }, [onVideoEnd]);
 
   return (
-    <View style={[tailwind('flex-1 bg-black'), { width: screenWidth }]}>
+    <View className="flex-1 bg-black" style={{ width: screenWidth }}>
       <PageContent
         item={item}
         uri={uri}
@@ -195,3 +192,10 @@ export const PreviewPage = ({
     </View>
   );
 };
+
+const styles = StyleSheet.create({
+  fillImage: {
+    width: '100%',
+    height: '100%',
+  },
+});

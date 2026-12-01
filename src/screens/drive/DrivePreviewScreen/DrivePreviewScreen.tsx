@@ -8,7 +8,7 @@ import { RootStackScreenProps } from '@internxt-mobile/types/navigation';
 import strings from 'assets/lang/strings';
 import * as NavigationBar from 'expo-navigation-bar';
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Platform, useWindowDimensions, View } from 'react-native';
+import { Animated, Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AppButton from 'src/components/AppButton';
 import AppProgressBar from 'src/components/AppProgressBar';
@@ -20,7 +20,6 @@ import { useDrive } from 'src/hooks/drive';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { uiActions } from 'src/store/slices/ui';
 import { getLineHeight } from 'src/styles/global';
-import { useTailwind } from 'tailwind-rn';
 import { driveActions, driveThunks } from '../../../store/slices/drive';
 import { DriveImagePreview } from './DriveImagePreview';
 import { DrivePdfPreview } from './DrivePdfPreview';
@@ -32,9 +31,9 @@ import AnimatedLoadingDots from './LoadingDots';
 const IMAGE_PREVIEW_TYPES = new Set([FileExtension.PNG, FileExtension.JPG, FileExtension.JPEG, FileExtension.HEIC]);
 const VIDEO_PREVIEW_TYPES = new Set([FileExtension.MP4, FileExtension.MOV, FileExtension.AVI]);
 const PDF_PREVIEW_TYPES = new Set([FileExtension.PDF]);
+const TOP_BAR_Z_INDEX = 10;
 
 export const DrivePreviewScreen: React.FC<RootStackScreenProps<'DrivePreview'>> = (props) => {
-  const tailwind = useTailwind();
   const [topbarVisible, setTopbarVisible] = useState(true);
   const [generatedThumbnail, setGeneratedThumbnail] = useState<GeneratedThumbnail>();
 
@@ -166,11 +165,12 @@ export const DrivePreviewScreen: React.FC<RootStackScreenProps<'DrivePreview'>> 
     error?: string;
   }) => {
     return (
-      <View style={tailwind('flex-1 flex items-center justify-center px-10')}>
+      <View className="flex-1 flex items-center justify-center px-10">
         <FileIcon />
-        <View style={tailwind('mt-5')}>
+        <View className="mt-5">
           <AppText
-            style={[tailwind('text-center text-xl'), { lineHeight: getLineHeight(20, 1.2) }]}
+            className="text-center text-xl"
+            style={{ lineHeight: getLineHeight(20, 1.2) }}
             numberOfLines={2}
             medium
           >
@@ -184,16 +184,16 @@ export const DrivePreviewScreen: React.FC<RootStackScreenProps<'DrivePreview'>> 
           ) : null}
         </View>
         {!isDownloaded && !error ? (
-          <View style={tailwind('w-full mt-10')}>
+          <View className="w-full mt-10">
             <AppProgressBar height={4} animateWidth currentValue={currentProgress} totalValue={1} />
           </View>
         ) : null}
         {error ? (
-          <View style={tailwind('mt-1')}>
-            <AppText style={tailwind('text-center text-red')}>{error}</AppText>
+          <View className="mt-1">
+            <AppText className="text-center text-red">{error}</AppText>
             {downloadingFile && (
               <AppButton
-                style={tailwind('mt-5')}
+                className="mt-5"
                 title={strings.buttons.tryAgain}
                 type={'white'}
                 onPress={() => downloadingFile?.retry?.()}
@@ -202,12 +202,10 @@ export const DrivePreviewScreen: React.FC<RootStackScreenProps<'DrivePreview'>> 
           </View>
         ) : null}
         {isDownloaded && downloadedFilePath ? (
-          <View style={tailwind('mt-1')}>
-            <AppText style={tailwind('text-gray-60 text-center')}>
-              {strings.screens.PreviewScreen.noPreviewAvailable}
-            </AppText>
+          <View className="mt-1">
+            <AppText className="text-gray-60 text-center">{strings.screens.PreviewScreen.noPreviewAvailable}</AppText>
             <AppButton
-              style={tailwind('mt-5')}
+              className="mt-5"
               title={strings.screens.PreviewScreen.openWith}
               type={'white'}
               onPress={() => handleOpenFileWith(filename, downloadedFilePath)}
@@ -251,7 +249,7 @@ export const DrivePreviewScreen: React.FC<RootStackScreenProps<'DrivePreview'>> 
 
     if (renderVideoPreview && downloadingFile.downloadedFilePath) {
       return (
-        <View style={[tailwind('flex-1'), { paddingTop: totalHeaderHeight, paddingBottom: insets.bottom }]}>
+        <View className="flex-1" style={{ paddingTop: totalHeaderHeight, paddingBottom: insets.bottom }}>
           <DriveVideoPreview thumbnail={generatedThumbnail?.path} source={downloadingFile.downloadedFilePath} />
         </View>
       );
@@ -275,13 +273,8 @@ export const DrivePreviewScreen: React.FC<RootStackScreenProps<'DrivePreview'>> 
     }
   };
   return (
-    <AppScreen style={tailwind('flex-1')}>
-      <Animated.View
-        style={[
-          tailwind('absolute w-full z-10 bg-white'),
-          { paddingTop: insets.top, transform: [{ translateY: topbarYPosition }] },
-        ]}
-      >
+    <AppScreen className="flex-1">
+      <Animated.View style={[styles.topBar, { paddingTop: insets.top, transform: [{ translateY: topbarYPosition }] }]}>
         <DrivePreviewScreenHeader
           title={filename}
           subtitle={time.getFormattedDate(downloadingFile.data.updatedAt, time.formats.dateAtTimeLong)}
@@ -297,3 +290,12 @@ export const DrivePreviewScreen: React.FC<RootStackScreenProps<'DrivePreview'>> 
     </AppScreen>
   );
 };
+
+const styles = StyleSheet.create({
+  topBar: {
+    position: 'absolute',
+    width: '100%',
+    zIndex: TOP_BAR_Z_INDEX,
+    backgroundColor: 'white',
+  },
+});
