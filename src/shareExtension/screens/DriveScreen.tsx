@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Animated, Keyboard, View } from 'react-native';
-import { useTailwind } from 'tailwind-rn';
+import { Animated, Keyboard, StyleSheet, View } from 'react-native';
 import strings from '../../../assets/lang/strings';
 import { BottomFilePanel } from '../components/BottomFilePanel';
 import { DriveHeader } from '../components/DriveHeader';
@@ -63,7 +62,6 @@ export const DriveScreen = ({
   onDismissError,
   onCollisionAction,
 }: DriveScreenProps) => {
-  const tailwind = useTailwind();
   const colors = useShareColors();
   const {
     currentFolder,
@@ -150,10 +148,8 @@ export const DriveScreen = ({
 
   return (
     <View
-      style={[
-        tailwind('flex-1'),
-        { borderTopLeftRadius: 16, borderTopRightRadius: 16, overflow: 'hidden', backgroundColor: colors.surface },
-      ]}
+      className="flex-1"
+      style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, overflow: 'hidden', backgroundColor: colors.surface }}
     >
       <DriveHeader
         onClose={onClose}
@@ -163,7 +159,7 @@ export const DriveScreen = ({
       />
 
       {showUploadingBanner && (
-        <View style={tailwind('pt-2')}>
+        <View className="pt-2">
           <UploadFeedback
             status={uploadStatus}
             errorMessage={getUploadErrorMessage(uploadErrorType, uploadError)}
@@ -172,7 +168,7 @@ export const DriveScreen = ({
         </View>
       )}
 
-      <Animated.View style={[tailwind('flex-1'), { opacity: contentOpacity, transform: [{ translateX }] }]}>
+      <Animated.View style={[styles.content, { opacity: contentOpacity, transform: [{ translateX }] }]}>
         {isRoot ? (
           <RootHeader
             searchQuery={searchQuery}
@@ -260,3 +256,9 @@ export const DriveScreen = ({
     </View>
   );
 };
+
+const styles = StyleSheet.create({
+  content: {
+    flex: 1,
+  },
+});
