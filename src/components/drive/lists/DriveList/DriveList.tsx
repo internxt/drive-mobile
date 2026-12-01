@@ -4,7 +4,6 @@ import { ActivityIndicator, FlatList, useWindowDimensions, View, ViewStyle } fro
 
 import { DriveListType, DriveListViewMode } from '@internxt-mobile/types/drive/ui';
 import * as driveUseCases from '@internxt-mobile/useCases/drive';
-import { useTailwind } from 'tailwind-rn';
 import EmptyDriveImage from '../../../../../assets/images/screens/empty-drive.svg';
 import EmptyFolderImage from '../../../../../assets/images/screens/empty-folder.svg';
 import NoResultsImage from '../../../../../assets/images/screens/no-results.svg';
@@ -16,6 +15,10 @@ import EmptyList from '../../../EmptyList';
 import { SelectionModeContext } from '../items/SelectionModeContext';
 import { useSelectionProgress } from '../items/useSelectionProgress';
 import { DriveListRow } from './DriveListRow';
+import { cssInterop } from 'nativewind';
+
+const LIST_ITEM_HEIGHT = 64;
+const GRID_ITEM_HEIGHT = 192;
 
 interface DriveListProps {
   type?: DriveListType;
@@ -32,6 +35,7 @@ interface DriveListProps {
   onRefresh?: () => Promise<void>;
   renderEmpty?: () => React.ReactNode;
   contentContainerStyle?: ViewStyle;
+  contentContainerClassName?: string;
   searchValue?: string;
   onEndReached?: () => void;
   // Feels weird that this is here
@@ -43,7 +47,6 @@ interface DriveListProps {
 }
 
 export const DriveList = (props: DriveListProps): JSX.Element => {
-  const tailwind = useTailwind();
   const getColor = useGetColor();
 
   const [refreshing, setRefreshing] = useState(false);
@@ -56,13 +59,13 @@ export const DriveList = (props: DriveListProps): JSX.Element => {
   const sizeByMode = {
     [DriveListViewMode.List]: {
       width,
-      height: tailwind('h-16').height as number,
+      height: LIST_ITEM_HEIGHT,
     },
     [DriveListViewMode.Grid]: {
       // Remove 8px from each side of the list
       // in the grid view
       width: (width - 16) / 3,
-      height: tailwind('h-48').height as number,
+      height: GRID_ITEM_HEIGHT,
     },
   };
   const renderNoResults = () => (
@@ -91,9 +94,9 @@ export const DriveList = (props: DriveListProps): JSX.Element => {
   const renderEmptyState = () => {
     if (props.isLoading || !props.items) {
       return (
-        <View style={[tailwind('h-full w-full'), { backgroundColor: getColor('bg-surface') }]}>
+        <View className="h-full w-full" style={{ backgroundColor: getColor('bg-surface') }}>
           {_.times(20, (n) => (
-            <View style={tailwind(`${props.viewMode === DriveListViewMode.Grid ? 'h-auto' : 'h-16'} `)} key={n}>
+            <View className={props.viewMode === DriveListViewMode.Grid ? 'h-auto' : 'h-16'} key={n}>
               <DriveItemSkinSkeleton viewMode={props.viewMode} />
             </View>
           ))}
@@ -129,7 +132,7 @@ export const DriveList = (props: DriveListProps): JSX.Element => {
     }
 
     return (
-      <View style={tailwind('items-center py-4')}>
+      <View className="items-center py-4">
         <ActivityIndicator color={getColor('text-primary')} />
       </View>
     );
@@ -183,7 +186,7 @@ export const DriveList = (props: DriveListProps): JSX.Element => {
         refreshing={refreshing}
         onRefresh={handleOnRefresh}
         ListEmptyComponent={
-          <View style={[tailwind('h-full'), { backgroundColor: getColor('bg-surface') }]}>
+          <View className="h-full" style={{ backgroundColor: getColor('bg-surface') }}>
             {renderEmptyState() as React.ReactElement}
           </View>
         }
@@ -191,9 +194,9 @@ export const DriveList = (props: DriveListProps): JSX.Element => {
         key={props.viewMode}
         numColumns={props.viewMode === DriveListViewMode.List ? 1 : 3}
         renderItem={renderItem}
+        contentContainerClassName={`${props.viewMode === DriveListViewMode.Grid ? 'py-6 ml-2' : ''}`}
         contentContainerStyle={[
           { flex: props.items?.length ? 0 : 1 },
-          props.viewMode === DriveListViewMode.Grid && tailwind('py-6 ml-2'),
           props.contentContainerStyle,
           { backgroundColor: getColor('bg-surface') },
         ]}
@@ -205,5 +208,7 @@ export const DriveList = (props: DriveListProps): JSX.Element => {
     </SelectionModeContext.Provider>
   );
 };
+
+cssInterop(DriveList, { contentContainerClassName: 'contentContainerStyle' });
 
 export default DriveList;
