@@ -451,6 +451,61 @@ describe('PhotoCloudBrowser month backfill coalescing', () => {
     fetchMonthSpy.mockRestore();
   });
 
+  test('when a month backfill never settles, then waiting with a timeout resolves once the timeout elapses', async () => {
+    jest.useFakeTimers();
+    const waitTimeoutMs = 30 * 1000;
+    let resolveFetch!: (count: number) => void;
+    const fetchMonthSpy = jest.spyOn(photoCloudBrowser, 'fetchMonth').mockImplementation(
+      () =>
+        new Promise<number>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    mockPhotosLocalDB.getStatus.mockResolvedValueOnce(makeAssetSyncEntry());
+    mockPhotosLocalDB.getCloudAssetById.mockResolvedValueOnce(null);
+    await photoCloudBrowser.recordSyncedAsset('asset-1', 'device-1');
+
+    let hasResolved = false;
+    const waitPromise = photoCloudBrowser.waitForPendingCloudIndexUpdates(waitTimeoutMs).then(() => {
+      hasResolved = true;
+    });
+
+    await jest.advanceTimersByTimeAsync(waitTimeoutMs - 1);
+    expect(hasResolved).toBe(false);
+
+    await jest.advanceTimersByTimeAsync(1);
+    await waitPromise;
+    expect(hasResolved).toBe(true);
+
+    resolveFetch(0);
+    jest.useRealTimers();
+    fetchMonthSpy.mockRestore();
+  });
+
+  test('when the month backfill settles before the timeout, then waiting resolves right away and no timer is left pending', async () => {
+    jest.useFakeTimers();
+    const waitTimeoutMs = 30 * 1000;
+    let resolveFetch!: (count: number) => void;
+    const fetchMonthSpy = jest.spyOn(photoCloudBrowser, 'fetchMonth').mockImplementation(
+      () =>
+        new Promise<number>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    mockPhotosLocalDB.getStatus.mockResolvedValueOnce(makeAssetSyncEntry());
+    mockPhotosLocalDB.getCloudAssetById.mockResolvedValueOnce(null);
+    await photoCloudBrowser.recordSyncedAsset('asset-1', 'device-1');
+
+    const waitPromise = photoCloudBrowser.waitForPendingCloudIndexUpdates(waitTimeoutMs);
+    resolveFetch(0);
+    await waitPromise;
+
+    expect(jest.getTimerCount()).toBe(0);
+
+    jest.useRealTimers();
+    fetchMonthSpy.mockRestore();
+  });
+
   test('when no backfill was queued while the first one was in flight, then no trailing re-run happens', async () => {
     const fetchMonthSpy = jest.spyOn(photoCloudBrowser, 'fetchMonth').mockResolvedValue(0);
 
