@@ -7,8 +7,7 @@ import {
   WarningIcon,
 } from 'phosphor-react-native';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, View } from 'react-native';
-import { useTailwind } from 'tailwind-rn';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import strings from '../../../../assets/lang/strings';
 import useGetColor from '../../../hooks/useColor';
@@ -49,7 +48,6 @@ export const ThreadActions = ({
   onRestore: () => void;
   onDeletePermanently: () => void;
 }) => {
-  const tailwind = useTailwind();
   const getColor = useGetColor();
   const { actions } = strings.screens.email_detail;
   const [pressedActionKey, setPressedActionKey] = useState<ThreadActionKey | null>(null);
@@ -64,7 +62,7 @@ export const ThreadActions = ({
   };
 
   return (
-    <View style={tailwind('flex-row items-center')}>
+    <View className="flex-row items-center">
       {ACTIONS_BY_MAILBOX[mailboxId].map((actionKey) => {
         const { label, icon: ActionIcon, onPress } = threadActions[actionKey];
         const isRunningAction = isDisabled && pressedActionKey === actionKey;
@@ -78,8 +76,9 @@ export const ThreadActions = ({
               onPress();
             }}
             disabled={isDisabled}
+            cssInterop={false}
             style={({ pressed }) => [
-              tailwind('items-center justify-center rounded-full'),
+              styles.actionButton,
               {
                 width: ACTION_BUTTON_SIZE,
                 height: ACTION_BUTTON_SIZE,
@@ -99,3 +98,11 @@ export const ThreadActions = ({
     </View>
   );
 };
+
+const styles = StyleSheet.create({
+  actionButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: ACTION_BUTTON_SIZE / 2,
+  },
+});
