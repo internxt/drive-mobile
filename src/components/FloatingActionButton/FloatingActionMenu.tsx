@@ -3,7 +3,6 @@ import { useEffect } from 'react';
 import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useTailwind } from 'tailwind-rn';
 
 import useGetColor from '../../hooks/useColor';
 import AppText from '../AppText';
@@ -34,7 +33,6 @@ interface FloatingActionMenuProps {
 }
 
 const FloatingActionMenu = ({ isOpen, actions, onClose }: FloatingActionMenuProps): JSX.Element | null => {
-  const tailwind = useTailwind();
   const getColor = useGetColor();
   const safeAreaInsets = useSafeAreaInsets();
 
@@ -61,14 +59,12 @@ const FloatingActionMenu = ({ isOpen, actions, onClose }: FloatingActionMenuProp
     >
       <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={onClose} />
       <View
-        style={[
-          tailwind('absolute items-end'),
-          {
-            right: FLOATING_BUTTON_MARGIN,
-            bottom: FLOATING_BUTTON_BOTTOM + safeAreaInsets.bottom + FLOATING_BUTTON_SIZE + MENU_GAP_ABOVE_BUTTON,
-            gap: ACTIONS_GAP,
-          },
-        ]}
+        className="absolute items-end"
+        style={{
+          right: FLOATING_BUTTON_MARGIN,
+          bottom: FLOATING_BUTTON_BOTTOM + safeAreaInsets.bottom + FLOATING_BUTTON_SIZE + MENU_GAP_ABOVE_BUTTON,
+          gap: ACTIONS_GAP,
+        }}
       >
         {actions.map((action, index) => {
           const ActionIcon = action.icon;
@@ -79,28 +75,25 @@ const FloatingActionMenu = ({ isOpen, actions, onClose }: FloatingActionMenuProp
                 accessibilityRole="button"
                 accessibilityLabel={action.label}
                 onPress={action.onPress}
-                style={({ pressed }) => [tailwind('flex-row items-center'), { opacity: pressed ? PRESSED_OPACITY : 1 }]}
+                cssInterop={false}
+                style={({ pressed }) => [styles.action, { opacity: pressed ? PRESSED_OPACITY : 1 }]}
               >
                 <View
-                  style={[
-                    tailwind('rounded-xl px-3.5 py-2 mr-3'),
-                    { backgroundColor: getColor('bg-surface'), boxShadow: ACTION_SHADOW },
-                  ]}
+                  className="rounded-xl px-3.5 py-2 mr-3"
+                  style={{ backgroundColor: getColor('bg-surface'), boxShadow: ACTION_SHADOW }}
                 >
-                  <AppText medium style={[tailwind('text-base'), { color: getColor('text-gray-100') }]}>
+                  <AppText medium className="text-base" style={{ color: getColor('text-gray-100') }}>
                     {action.label}
                   </AppText>
                 </View>
                 <View
-                  style={[
-                    tailwind('items-center justify-center rounded-full'),
-                    {
-                      width: ACTION_BUTTON_SIZE,
-                      height: ACTION_BUTTON_SIZE,
-                      backgroundColor: getColor('bg-surface'),
-                      boxShadow: ACTION_SHADOW,
-                    },
-                  ]}
+                  className="items-center justify-center rounded-full"
+                  style={{
+                    width: ACTION_BUTTON_SIZE,
+                    height: ACTION_BUTTON_SIZE,
+                    backgroundColor: getColor('bg-surface'),
+                    boxShadow: ACTION_SHADOW,
+                  }}
                 >
                   <ActionIcon color={getColor('text-primary')} size={ACTION_ICON_SIZE} />
                 </View>
@@ -114,3 +107,10 @@ const FloatingActionMenu = ({ isOpen, actions, onClose }: FloatingActionMenuProp
 };
 
 export default FloatingActionMenu;
+
+const styles = StyleSheet.create({
+  action: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+});

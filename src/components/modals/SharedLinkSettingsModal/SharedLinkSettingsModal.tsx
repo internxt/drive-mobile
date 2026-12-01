@@ -5,16 +5,16 @@ import strings from 'assets/lang/strings';
 import * as Clipboard from 'expo-clipboard';
 import { Check, Copy } from 'phosphor-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Keyboard, TextInput, View } from 'react-native';
+import { Animated, Keyboard, StyleSheet, TextInput, View } from 'react-native';
 import AppButton from 'src/components/AppButton';
 import AppText from 'src/components/AppText';
 import { useAppDispatch, useAppSelector } from 'src/store/hooks';
 import { driveActions } from 'src/store/slices/drive';
-import { useTailwind } from 'tailwind-rn';
 import { checkIsFolder } from '../../../helpers';
 import BottomModal from '../BottomModal';
 import { GeneratingLinkModal } from '../common/GeneratingLinkModal';
 import { animations } from './animations';
+import useGetColor from 'src/hooks/useColor';
 
 export interface SharedLinkSettingsModalProps {
   isOpen: boolean;
@@ -23,13 +23,14 @@ export interface SharedLinkSettingsModalProps {
 }
 
 const PASSWORD_PLACEHOLDER = 'xxxxxxxxxxxx';
+const ACTIONS_HORIZONTAL_PADDING = 20;
 export const SharedLinkSettingsModal: React.FC<SharedLinkSettingsModalProps> = ({
   isOpen,
   onClose,
   isCreatingShareLink,
 }) => {
   const { keyboardHeight, keyboardShown } = useKeyboard();
-  const tailwind = useTailwind();
+  const getColor = useGetColor();
   const { focusedItem: item, focusedShareItem } = useAppSelector((state) => state.drive);
   const dispatch = useAppDispatch();
 
@@ -166,7 +167,7 @@ export const SharedLinkSettingsModal: React.FC<SharedLinkSettingsModalProps> = (
       <BottomModal
         header={
           <View>
-            <AppText medium style={tailwind('text-xl')}>
+            <AppText medium className="text-xl">
               {strings.modals.shareLinkSettings.title}
             </AppText>
           </View>
@@ -175,37 +176,39 @@ export const SharedLinkSettingsModal: React.FC<SharedLinkSettingsModalProps> = (
         isOpen={isOpen}
         style={{ paddingBottom: keyboardShown ? keyboardHeight : 20 }}
       >
-        <View style={tailwind('px-5 mt-4')}>
-          {!isCreatingShareLink && <View style={tailwind('border-b border-gray-10')} />}
-        </View>
+        <View className="px-5 mt-4">{!isCreatingShareLink && <View className="border-b border-gray-10" />}</View>
         <>
           {!isCreatingShareLink ? (
             <>
-              <View style={tailwind('flex flex-row px-5 flex items-center justify-between py-4 mb-4')}>
-                <AppText style={tailwind('text-lg')}>Views</AppText>
-                <AppText style={tailwind('text-gray-60')}>{focusedShareItem?.views || 'No views yet'}</AppText>
+              <View className="flex flex-row px-5 flex items-center justify-between py-4 mb-4">
+                <AppText className="text-lg">Views</AppText>
+                <AppText className="text-gray-60">{focusedShareItem?.views || 'No views yet'}</AppText>
               </View>
             </>
           ) : null}
         </>
 
         <Animated.View
-          style={[tailwind('px-5 overflow-hidden'), { height: copyLinkActionsHeight, opacity: copyLinkActionsOpacity }]}
+          style={[styles.copyLinkActions, { height: copyLinkActionsHeight, opacity: copyLinkActionsOpacity }]}
         >
           <AppButton
-            style={tailwind('flex-1 mr-1')}
+            className="flex-1 mr-1"
             title={
-              <View style={tailwind('flex flex-row items-center')}>
+              <View className="flex flex-row items-center">
                 {!generatedShareLink && (
-                  <Copy color={tailwind('text-white').color as string} style={tailwind('mr-2')} />
+                  <View className="mr-2">
+                    <Copy color={getColor('text-white')} />
+                  </View>
                 )}
                 {!isProcessingLink && generatedShareLink && (
-                  <Check color={tailwind('text-primary').color as string} style={tailwind('mr-2')} />
+                  <View className="mr-2">
+                    <Check color={getColor('text-primary')} />
+                  </View>
                 )}
                 <AppText
                   medium
                   numberOfLines={1}
-                  style={[tailwind('text-lg'), generatedShareLink ? tailwind('text-primary') : tailwind('text-white')]}
+                  className={`text-lg ${generatedShareLink ? 'text-primary' : 'text-white'}`}
                 >
                   {generatedShareLink ? strings.buttons.linkCopiedToClipboard : strings.buttons.copyLink}
                 </AppText>
@@ -217,19 +220,20 @@ export const SharedLinkSettingsModal: React.FC<SharedLinkSettingsModalProps> = (
         </Animated.View>
         {/* <Animated.View
           style={[
-            tailwind('flex flex-row px-5 overflow-hidden'),
+            styles.copyLinkActions,
+            { flexDirection: 'row' },
             { height: saveActionsHeight, opacity: saveActionsOpacity },
           ]}
         >
           <AppButton
-            style={tailwind('flex-1 mr-1')}
+            className="flex-1 mr-1"
             title={strings.buttons.dismiss}
             type={'cancel'}
             onPress={handleDismiss}
           ></AppButton>
           <AppButton
             loading={isSaving}
-            style={tailwind('flex-1 ml-1')}
+            className="flex-1 ml-1"
             type="accept"
             title={strings.buttons.save}
             onPress={handleSaveShareLinkChanges}
@@ -239,3 +243,10 @@ export const SharedLinkSettingsModal: React.FC<SharedLinkSettingsModalProps> = (
     </>
   );
 };
+
+const styles = StyleSheet.create({
+  copyLinkActions: {
+    paddingHorizontal: ACTIONS_HORIZONTAL_PADDING,
+    overflow: 'hidden',
+  },
+});

@@ -13,7 +13,6 @@ import { scheduleOnRN } from 'react-native-worklets';
 import AppText from 'src/components/AppText';
 import useGetColor from 'src/hooks/useColor';
 import globalStyles from 'src/styles/global';
-import { useTailwind } from 'tailwind-rn';
 import {
   hideAfterIdle,
   PhotosScrubberResult,
@@ -42,6 +41,7 @@ const PILL_TEXT_WIDTH = 72;
 const PILL_FONT_SIZE = 14;
 const PILL_LINE_HEIGHT = 20;
 const PILL_HANDLE_GAP = 8;
+const PILL_BACKGROUND_COLOR = 'rgb(58, 58, 59)';
 const PILL_RIGHT_OFFSET = HANDLE_ROW_RIGHT_INSET + SCRUBBER_HANDLE_SIZE + PILL_HANDLE_GAP;
 const YEAR_MARKERS_FADE_MS = 200;
 
@@ -50,7 +50,6 @@ const AnimatedTextInput = Reanimated.createAnimatedComponent(TextInput);
 // Memoized on `drag`, which never changes: a React render of the TextInput would clear the text
 // Reanimated wrote to it.
 const ScrubberMonthPill = memo(({ drag }: { drag: ScrubberDragValues }): JSX.Element => {
-  const tailwind = useTailwind();
   const getColor = useGetColor();
 
   const monthPillStyle = useAnimatedStyle(() => ({
@@ -63,7 +62,7 @@ const ScrubberMonthPill = memo(({ drag }: { drag: ScrubberDragValues }): JSX.Ele
   );
 
   return (
-    <Reanimated.View pointerEvents="none" style={[styles.monthPill, tailwind('bg-gray-80'), monthPillStyle]}>
+    <Reanimated.View pointerEvents="none" style={[styles.monthPill, monthPillStyle]}>
       <AnimatedTextInput
         editable={false}
         underlineColorAndroid="transparent"
@@ -75,7 +74,6 @@ const ScrubberMonthPill = memo(({ drag }: { drag: ScrubberDragValues }): JSX.Ele
 });
 
 const PhotosScrubber = ({ scrubber }: PhotosScrubberProps): JSX.Element | null => {
-  const tailwind = useTailwind();
   const getColor = useGetColor();
 
   const { isAvailable, listRef, railTop, railHeight, drag, yearMarkers, onScrubStart, onScrubEnd } = scrubber;
@@ -208,9 +206,10 @@ const PhotosScrubber = ({ scrubber }: PhotosScrubberProps): JSX.Element | null =
         {yearMarkers.map((marker) => (
           <View
             key={marker.label}
-            style={[styles.yearMarker, tailwind('bg-gray-80'), { top: marker.y - SCRUBBER_YEAR_MARKER_HEIGHT / 2 }]}
+            className="bg-gray-80"
+            style={[styles.yearMarker, { top: marker.y - SCRUBBER_YEAR_MARKER_HEIGHT / 2 }]}
           >
-            <AppText medium style={[tailwind('text-xs'), { color: getColor('text-white') }]}>
+            <AppText medium className="text-xs" style={{ color: getColor('text-white') }}>
               {marker.label}
             </AppText>
           </View>
@@ -221,7 +220,7 @@ const PhotosScrubber = ({ scrubber }: PhotosScrubberProps): JSX.Element | null =
         <ScrubberMonthPill drag={drag} />
 
         <GestureDetector gesture={panGesture}>
-          <View style={[styles.handle, tailwind('bg-primary')]}>
+          <View className="bg-primary" style={styles.handle}>
             <CaretUpIcon size={HANDLE_ICON_SIZE} weight="bold" color={getColor('text-white')} />
             <CaretDownIcon size={HANDLE_ICON_SIZE} weight="bold" color={getColor('text-white')} />
           </View>
@@ -264,6 +263,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: PILL_HORIZONTAL_PADDING,
     paddingVertical: PILL_VERTICAL_PADDING,
     borderRadius: PILL_BORDER_RADIUS,
+    backgroundColor: PILL_BACKGROUND_COLOR,
   },
   monthPillText: {
     width: PILL_TEXT_WIDTH,
