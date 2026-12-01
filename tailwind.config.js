@@ -1,5 +1,6 @@
 module.exports = {
   content: ['./src/**/*.tsx'],
+  presets: [require('nativewind/preset')],
   theme: {
     colors: {
       transparent: 'rgba(0,0,0,0)',
@@ -61,5 +62,4 @@ module.exports = {
     },
   },
   plugins: [],
-  corePlugins: require('tailwind-rn/unsupported-core-plugins'),
 };

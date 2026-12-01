@@ -4,7 +4,6 @@ import { useColorScheme, View } from 'react-native';
 import strings from '../../../../assets/lang/strings';
 
 import { TouchableOpacity } from 'react-native-gesture-handler';
-import { useTailwind } from 'tailwind-rn';
 import useGetColor from '../../../hooks/useColor';
 import { SortDirection, SortMode, SortType } from '../../../types/drive/ui';
 import { BaseModalProps } from '../../../types/ui';
@@ -17,7 +16,6 @@ export interface SortModalProps extends BaseModalProps {
   sortMode: SortMode;
 }
 const SortModal: React.FC<SortModalProps> = (props) => {
-  const tailwind = useTailwind();
   const getColor = useGetColor();
 
   const onClosed = () => {
@@ -30,7 +28,8 @@ const SortModal: React.FC<SortModalProps> = (props) => {
         numberOfLines={1}
         ellipsizeMode="middle"
         semibold
-        style={[tailwind('text-lg'), { color: getColor('text-gray-100') }]}
+        className="text-lg"
+        style={{ color: getColor('text-gray-100') }}
       >
         {strings.screens.drive.sortBy}
       </AppText>
@@ -42,7 +41,7 @@ const SortModal: React.FC<SortModalProps> = (props) => {
       isOpen={props.isOpen}
       onClosed={onClosed}
       header={header}
-      containerStyle={tailwind('p-4')}
+      containerClassName="p-4"
       style={{ backgroundColor: getColor('bg-surface') }}
     >
       <SortModalItem
@@ -105,7 +104,6 @@ function SortModalItem(props: {
   isSelected: boolean;
   onSortModeChange: (change: SortMode) => void;
 }) {
-  const tailwind = useTailwind();
   const getColor = useGetColor();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -114,28 +112,24 @@ function SortModalItem(props: {
   };
 
   return (
-    <TouchableOpacity activeOpacity={0.65} style={tailwind('rounded-lg')} onPress={onPress}>
+    <TouchableOpacity activeOpacity={0.65} className="rounded-lg" onPress={onPress}>
       <View
-        style={[
-          tailwind('items-center flex-row rounded-lg px-4 py-2.5'),
-          props.isSelected && (isDark ? { backgroundColor: getColor('bg-gray-10') } : tailwind('bg-primary/10')),
-        ]}
+        className={`items-center flex-row rounded-lg px-4 py-2.5 ${props.isSelected && !isDark ? 'bg-primary/10' : ''}`}
+        style={props.isSelected && isDark ? { backgroundColor: getColor('bg-gray-10') } : undefined}
       >
         <AppText
-          style={[
-            tailwind('text-lg mr-2'),
-            {
-              color: props.isSelected ? getColor('text-primary') : getColor('text-gray-100'),
-            },
-          ]}
+          className="text-lg mr-2"
+          style={{
+            color: props.isSelected ? getColor('text-primary') : getColor('text-gray-100'),
+          }}
           semibold
         >
           {props.text}
         </AppText>
         <AppText
+          className="opacity-50"
           style={[
             { textAlignVertical: 'center' },
-            tailwind('opacity-50'),
             {
               color: props.isSelected ? getColor('text-primary') : getColor('text-gray-100'),
             },
