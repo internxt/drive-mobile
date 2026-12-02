@@ -8,6 +8,7 @@ import { buildBurstBaseSet, linkBurst } from './burst/BurstCloudLinker';
 import { isBurstMemberPlainName } from './burst/burst.constants';
 import {
   AssetSyncEntry,
+  AssetSyncStatus,
   BurstRole,
   CloudAssetEntry,
   LivePhotoRole,
@@ -26,8 +27,13 @@ import { photosDeviceService } from './photosDeviceService';
 const HOUR_MS = 60 * 60 * 1000;
 const CACHE_TTL_MS = 24 * HOUR_MS;
 const PAGE_SIZE = 50;
+const REMOVED_FROM_DRIVE_STATUSES: AssetSyncStatus[] = ['deleted', 'cloud_deleted'];
 const MIN_MONTH_NUMBER = 1;
 const MAX_MONTH_NUMBER = 12;
+const MS_PER_SECOND = 1000;
+
+const truncateToSecond = (timestampMs: number): number =>
+  Math.floor(timestampMs / MS_PER_SECOND) * MS_PER_SECOND;
 
 // The SDK's Thumbnail type omits `createdAt`, need to add it
 type ThumbnailWithCreatedAt = Thumbnail & { createdAt?: string };
@@ -558,7 +564,8 @@ class PhotoCloudBrowserService {
         logger.info(
           `[CloudBrowser] deleteAssetSyncPreservingCloudVisibility — assetId=${deletedAssetSyncEntry.assetId}, remoteFileId=${deletedAssetSyncEntry.remoteFileId}, hasExistingCloudRow=${!!existingCloudAsset}`,
         );
-        if (!existingCloudAsset) {
+        const isRemovedFromDrive = REMOVED_FROM_DRIVE_STATUSES.includes(deletedAssetSyncEntry.status);
+        if (!existingCloudAsset && !isRemovedFromDrive) {
           await this.localDB.upsertCloudAsset(this.buildCloudAssetEntry(deletedAssetSyncEntry, deviceId));
           logger.info(
             `[CloudBrowser] Synthesized cloud entry before local delete — remoteFileId=${deletedAssetSyncEntry.remoteFileId}, fileName=${deletedAssetSyncEntry.fileName ?? 'unknown'}`,
@@ -669,7 +676,7 @@ class PhotoCloudBrowserService {
       onMonthFetched,
       force,
       currentDeviceId,
-      cycleStartedAt: Date.now(),
+      cycleStartedAt: truncateToSecond(Date.now()),
     });
   }
 
@@ -683,7 +690,7 @@ class PhotoCloudBrowserService {
     logger.info(
       `[CloudBrowser] syncAllHistory — currentDeviceId=${currentDeviceId ?? 'none'}, force=${force ?? false}`,
     );
-    const cycleStartedAt = Date.now();
+    const cycleStartedAt = truncateToSecond(Date.now());
     const devices = await this.listDeviceFolders();
     if (devices.length === 0) {
       logger.info('[CloudBrowser] No device folders found — skipping sync');
@@ -1231,7 +1238,12 @@ class PhotoCloudBrowserService {
     cycleStartedAt: number;
   }): Promise<Set<string>> {
     const { deviceId, year, month, isCurrentDevice, cycleStartedAt } = params;
-    const knownFromCloud = await this.localDB.getCloudAssetRemoteIdsByDeviceAndMonth(deviceId, year, month);
+    const knownFromCloud = await this.localDB.getCloudAssetRemoteIdsByDeviceAndMonth(
+      deviceId,
+      year,
+      month,
+      cycleStartedAt,
+    );
     logger.info(
       `[CloudBrowser] reconcileCloudDeletions — knownFromCloud=${knownFromCloud.size} in local DB for device=${deviceId} ${year}/${String(month).padStart(2, '0')}`,
     );

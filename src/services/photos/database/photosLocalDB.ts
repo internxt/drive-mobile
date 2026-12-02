@@ -666,13 +666,18 @@ class PhotosLocalDB {
     );
   }
 
-  async getCloudAssetRemoteIdsByDeviceAndMonth(deviceId: string, year: number, month: number): Promise<Set<string>> {
+  async getCloudAssetRemoteIdsByDeviceAndMonth(
+    deviceId: string,
+    year: number,
+    month: number,
+    cycleStartedAt: number,
+  ): Promise<Set<string>> {
     const startMs = new Date(year, month - 1, 1).getTime();
     const endMs = new Date(year, month, 1).getTime();
     const rows = await sqliteService.getAllAsync<{ remote_file_id: string }>(
       DB_NAME,
       cloudAssetTable.statements.getRemoteIdsByDeviceAndMonth,
-      [deviceId, startMs, endMs],
+      [deviceId, startMs, endMs, cycleStartedAt],
     );
     return new Set(rows.map((r) => r.remote_file_id));
   }

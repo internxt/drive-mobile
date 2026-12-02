@@ -18,6 +18,8 @@ jest.mock('../../SqliteService', () => ({
 
 const mockSqlite = sqliteService as jest.Mocked<typeof sqliteService>;
 
+const CYCLE_STARTED_AT_MS = 1_700_000_123_456;
+
 describe('photosLocalDB', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -617,13 +619,18 @@ describe('photosLocalDB cloud asset methods', () => {
     expect(result).toBeNull();
   });
 
-  test('when known cloud asset remote ids are looked up for a device/month, then rows with discoveredAt 0 are excluded from the query', async () => {
+  test('when known cloud asset remote ids are looked up for a device and month, then the month range and the cycle start are passed to the query', async () => {
     mockSqlite.getAllAsync.mockResolvedValueOnce([]);
 
-    await photosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth('device-1', 2024, 6);
+    await photosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth('device-1', 2024, 6, CYCLE_STARTED_AT_MS);
 
-    const [, stmt] = mockSqlite.getAllAsync.mock.calls[0];
-    expect(stmt).toContain('discovered_at != 0');
+    const [, , params] = mockSqlite.getAllAsync.mock.calls[0];
+    expect(params).toEqual([
+      'device-1',
+      new Date(2024, 5, 1).getTime(),
+      new Date(2024, 6, 1).getTime(),
+      CYCLE_STARTED_AT_MS,
+    ]);
   });
 
   test('when a cloud asset is upserted, then all its fields are passed to the database', async () => {

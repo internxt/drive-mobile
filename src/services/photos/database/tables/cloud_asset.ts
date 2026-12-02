@@ -167,11 +167,12 @@ const statements = {
   getDistinctDeviceIds: `SELECT DISTINCT device_id FROM ${TABLE_NAME};`,
   reset: `DELETE FROM ${TABLE_NAME};`,
 
-  // discovered_at != 0 excludes rows written directly (not yet confirmed by a real Drive
-  // listing) from cloud-deletion reconciliation, so a stale snapshot can't mark them deleted.
+  // Includes rows confirmed by a real Drive listing (discovered_at != 0) and rows written directly
+  // (discovered_at = 0) whose uploaded_at is before the given cut-off.
   getRemoteIdsByDeviceAndMonth: `
     SELECT remote_file_id FROM ${TABLE_NAME}
-    WHERE device_id = ? AND folder_date >= ? AND folder_date < ? AND discovered_at != 0;
+    WHERE device_id = ? AND folder_date >= ? AND folder_date < ?
+      AND (discovered_at != 0 OR uploaded_at < ?);
   `,
 
   getMonthsByDevice: `

@@ -62,6 +62,9 @@ const mockDeviceService = photosDeviceService as jest.Mocked<typeof photosDevice
 const mockPhotosLocalDB = photosLocalDB as jest.Mocked<typeof photosLocalDB>;
 const mockFileSystemService = fileSystemService as jest.Mocked<typeof fileSystemService>;
 
+const CLOCK_WITH_MILLISECONDS_MS = 1_700_000_123_999;
+const CLOCK_TRUNCATED_TO_SECOND_MS = 1_700_000_123_000;
+
 const makeFolder = (uuid: string, plainName: string) => ({ uuid, plainName, name: plainName }) as never;
 const defaultThumbnails = [{ bucket_id: 'bucket-1', bucket_file: 'file-1', type: 'jpg' }];
 const makeFile = (
@@ -532,6 +535,19 @@ describe('PhotoCloudBrowser.deleteAssetSyncPreservingCloudVisibility', () => {
     expect(mockPhotosLocalDB.deleteAssetSyncBulk).toHaveBeenCalledWith(['asset-1']);
   });
 
+  test.each(['cloud_deleted', 'deleted'])(
+    'when the backed-up photo is already marked as removed from the cloud, then no cloud entry is created and the sync row is still removed',
+    async (removedStatus) => {
+      mockPhotosLocalDB.getStatus.mockResolvedValueOnce(makeAssetSyncEntry({ status: removedStatus }));
+      mockPhotosLocalDB.getCloudAssetById.mockResolvedValueOnce(null);
+
+      await photoCloudBrowser.deleteAssetSyncPreservingCloudVisibility(['asset-1'], 'device-1');
+
+      expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+      expect(mockPhotosLocalDB.deleteAssetSyncBulk).toHaveBeenCalledWith(['asset-1']);
+    },
+  );
+
   test('when the cloud entry of one photo cannot be written, then the other photos are still handled and the failed one keeps its sync row for the next pass', async () => {
     mockPhotosLocalDB.getStatus
       .mockResolvedValueOnce(makeAssetSyncEntry({ assetId: 'asset-1', remoteFileId: 'remote-1' }))
@@ -994,6 +1010,33 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
     expect(mockPhotosLocalDB.markCloudDeleted).toHaveBeenCalledTimes(1);
     expect(mockPhotosLocalDB.markCloudDeleted).toHaveBeenCalledWith('deleted-file-uuid');
     expect(mockPhotosLocalDB.deleteCloudAsset).toHaveBeenCalledWith('deleted-file-uuid');
+  });
+
+  test('when a sync cycle starts with milliseconds on the clock, then known ids are read with the cycle start truncated to the second and the missing one is marked as cloud_deleted', async () => {
+    const dateNowSpy = jest.spyOn(Date, 'now').mockReturnValue(CLOCK_WITH_MILLISECONDS_MS);
+    mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
+    mockPhotosLocalDB.getMonthLastFullSyncAt.mockResolvedValue(null);
+    mockPhotosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth.mockResolvedValue(
+      new Set(['file-uuid', 'deleted-file-uuid']),
+    );
+    mockFolderService.getFolderFolders
+      .mockResolvedValueOnce({ folders: [makeFolder('y-uuid', '2024')] } as never)
+      .mockResolvedValueOnce({ folders: [makeFolder('m-uuid', '06')] } as never)
+      .mockResolvedValueOnce({ folders: [makeFolder('day-uuid', '15')] } as never);
+    mockFolderService.getFolderContentByUuid.mockResolvedValueOnce({
+      files: [makeFile('file-uuid', 'photo.jpg')],
+    } as never);
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
+    dateNowSpy.mockRestore();
+
+    expect(mockPhotosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth).toHaveBeenCalledWith(
+      'd1-uuid',
+      2024,
+      6,
+      CLOCK_TRUNCATED_TO_SECOND_MS,
+    );
+    expect(mockPhotosLocalDB.markCloudDeleted).toHaveBeenCalledWith('deleted-file-uuid');
   });
 
   test('when a month fetch finds all previously known files still present, then no file is marked as cloud_deleted', async () => {
