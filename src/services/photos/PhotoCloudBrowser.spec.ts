@@ -2225,4 +2225,77 @@ describe('PhotoCloudBrowser delta writes', () => {
     const [entry] = mockPhotosLocalDB.upsertCloudAsset.mock.calls[0];
     expect(entry.discoveredAt).toBeGreaterThan(0);
   });
+
+  describe('when the same cycle runs again', () => {
+    const runDeltaCycle = async () => {
+      const onMonthFetched = jest.fn();
+      const onCloudIndexUpdated = jest.fn();
+      const unsubscribe = photoCloudBrowser.subscribeToCloudIndexUpdates(onCloudIndexUpdated);
+      mockDeviceService.listDevices.mockResolvedValue([makeDevice('d1-uuid', 'Device 1')] as never);
+      mockPhotosLocalDB.getMonthSyncEntriesByDevice.mockResolvedValue([thisMonth]);
+      setupDeltaMonth();
+      await photoCloudBrowser.syncDeltaChanges({ currentDeviceId: 'd1-uuid', onMonthFetched });
+      unsubscribe();
+      return { notificationCount: onMonthFetched.mock.calls.length + onCloudIndexUpdated.mock.calls.length };
+    };
+
+    const captureStoredEntry = async () => {
+      setupDeltaMonth();
+      mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({
+        files: [makeDeltaFile('file-1', 'IMG_0001')],
+        nextCursor: null,
+      });
+      await photoCloudBrowser.syncMonthChanges(thisMonth);
+      const [entry] = mockPhotosLocalDB.upsertCloudAsset.mock.calls[0];
+      mockPhotosLocalDB.upsertCloudAsset.mockClear();
+      mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({
+        files: [makeDeltaFile('file-1', 'IMG_0001')],
+        nextCursor: null,
+      });
+      return entry;
+    };
+
+    test('when a cycle brings only photos identical to the stored ones, then nothing is written and nothing is notified', async () => {
+      const entry = await captureStoredEntry();
+      mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([{ ...entry, discoveredAt: 5 }]);
+
+      const { notificationCount } = await runDeltaCycle();
+
+      expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+      expect(notificationCount).toBe(0);
+    });
+
+    test('when a cycle brings a photo that is still provisional in the index, then it is written to confirm it', async () => {
+      const entry = await captureStoredEntry();
+      mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([{ ...entry, discoveredAt: 0 }]);
+
+      await runDeltaCycle();
+
+      expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(1);
+    });
+
+    test('when a cycle brings a photo that changed since it was stored, then it is written and the timeline is notified once', async () => {
+      const entry = await captureStoredEntry();
+      mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([
+        { ...entry, discoveredAt: 5, fileName: 'IMG_0001_old.jpg' },
+      ]);
+
+      const { notificationCount } = await runDeltaCycle();
+
+      expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(1);
+      expect(notificationCount).toBe(1);
+    });
+
+    test('when a cycle brings a deleted photo, then the timeline is notified once', async () => {
+      mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({
+        files: [makeDeltaFile('file-1', 'IMG_0001', { status: 'TRASHED' })],
+        nextCursor: null,
+      });
+
+      const { notificationCount } = await runDeltaCycle();
+
+      expect(mockPhotosLocalDB.markCloudDeleted).toHaveBeenCalledWith('file-1');
+      expect(notificationCount).toBe(1);
+    });
+  });
 });

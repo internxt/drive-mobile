@@ -213,6 +213,26 @@ const buildMonthReport = (params: {
   };
 };
 
+const hasSameStoredContent = (entry: CloudAssetEntry, storedAsset: CloudAssetEntry): boolean => {
+  const comparedKeys = (Object.keys(entry) as (keyof CloudAssetEntry)[]).filter(
+    (key) => key !== 'discoveredAt' && key !== 'thumbnailPath',
+  );
+  return comparedKeys.every((key) => (entry[key] ?? null) === (storedAsset[key] ?? null));
+};
+
+/** Drops the entries identical to their stored row, keeping every one whose stored row is still provisional. */
+const selectEntriesToWrite = (entries: CloudAssetEntry[], knownAssets: CloudAssetEntry[]): CloudAssetEntry[] => {
+  const knownAssetById = new Map(knownAssets.map((asset) => [asset.remoteFileId, asset]));
+  return entries.filter((entry) => {
+    const storedAsset = knownAssetById.get(entry.remoteFileId);
+    return (
+      !storedAsset ||
+      storedAsset.discoveredAt === UNCONFIRMED_DISCOVERED_AT ||
+      !hasSameStoredContent(entry, storedAsset)
+    );
+  });
+};
+
 const monthKey = (year: number, month: number): string => `${year}-${month}`;
 
 const deviceMonthKey = (deviceId: string, year: number, month: number): string =>
@@ -825,7 +845,8 @@ class PhotoCloudBrowserService {
 
     const knownAssets = await this.localDB.getCloudAssetsByFolderUuids(dayFolderUuids);
     const deletedIds = new Set(deleted.map((file) => file.uuid));
-    const entries = this.buildDeltaEntries({ alive, knownAssets, deletedIds, structure, label });
+    const builtEntries = this.buildDeltaEntries({ alive, knownAssets, deletedIds, structure, label });
+    const entries = selectEntriesToWrite(builtEntries, knownAssets);
 
     const report = buildMonthReport({ structure, entries, files, deleted, knownAssets });
 
@@ -1042,10 +1063,6 @@ class PhotoCloudBrowserService {
     );
     if (newestUpdatedAt > 0) {
       await this.localDB.setMonthLastServerUpdatedAt(deviceId, year, monthNumber, newestUpdatedAt);
-    }
-
-    if (entries.length > 0 || deleted.length > 0) {
-      this.notifyCloudIndexUpdated();
     }
   }
 
