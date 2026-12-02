@@ -2321,6 +2321,31 @@ describe('PhotoCloudBrowser delta writes', () => {
       expect(notificationCount).toBe(0);
     });
 
+    test('when a cycle brings a photo without the thumbnail the stored one has, then nothing is written', async () => {
+      const entry = await captureStoredEntry();
+      mockFolderService.getFolderDeltaChanges.mockReset();
+      mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({
+        files: [makeDeltaFile('file-1', 'IMG_0001', { thumbnails: [] })],
+        nextCursor: null,
+      });
+      mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([{ ...entry, discoveredAt: 5 }]);
+
+      await runDeltaCycle();
+
+      expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+    });
+
+    test('when a cycle brings a photo that lost the video it was paired with, then it is written', async () => {
+      const entry = await captureStoredEntry();
+      mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([
+        { ...entry, discoveredAt: 5, pairedRemoteFileId: 'video-1' },
+      ]);
+
+      await runDeltaCycle();
+
+      expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(1);
+    });
+
     test('when a cycle brings a photo that is still provisional in the index, then it is written to confirm it', async () => {
       const entry = await captureStoredEntry();
       mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([{ ...entry, discoveredAt: 0 }]);

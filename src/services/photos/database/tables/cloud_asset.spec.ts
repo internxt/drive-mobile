@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import cloudAssetTable from './cloud_asset';
 
-const { statements, TABLE_NAME } = cloudAssetTable;
+const { statements, TABLE_NAME, KEYS_KEPT_WHEN_INCOMING_IS_EMPTY } = cloudAssetTable;
 
 const DEVICE_ID = 'device-1';
 const OTHER_DEVICE_ID = 'device-2';
@@ -16,6 +16,60 @@ const DISCOVERED_AT = Date.UTC(2024, 8, 2);
 const NEWER_DISCOVERED_AT = Date.UTC(2024, 8, 3);
 const UNCONFIRMED_DISCOVERED_AT = 0;
 const FILE_NAME = 'photo.jpg';
+const KEPT_COLUMNS = [
+  'file_id',
+  'thumbnail_bucket_id',
+  'thumbnail_bucket_file',
+  'thumbnail_type',
+  'plain_name',
+  'extension',
+  'bucket',
+  'folder_uuid',
+  'creation_time_api',
+  'modification_time',
+  'updated_at',
+  'status',
+  'encrypt_version',
+  'burst_role',
+  'burst_group_id',
+];
+const ALWAYS_OVERWRITTEN_COLUMNS = [
+  'device_id',
+  'folder_date',
+  'file_name',
+  'file_size',
+  'is_live_photo',
+  'live_photo_role',
+  'paired_remote_file_id',
+  'uploaded_at',
+  'is_favorite',
+];
+const SPECIAL_RULE_COLUMNS = ['thumbnail_path', 'discovered_at'];
+const SET_CLAUSE_MARKER = 'DO UPDATE SET';
+const SQL_LINE_COMMENT = /--.*$/gm;
+
+const normalizeWhitespace = (sql: string) => sql.replace(/\s+/g, ' ');
+
+const splitTopLevelAssignments = (setClause: string): string[] => {
+  const assignments: string[] = [];
+  let depth = 0;
+  let current = '';
+  setClause.split(/(\s+|,|\(|\))/).forEach((token) => {
+    if (token === '(' || token.toUpperCase() === 'CASE') {
+      depth += 1;
+    } else if (token === ')' || token.toUpperCase() === 'END') {
+      depth -= 1;
+    }
+    if (token === ',' && depth === 0) {
+      assignments.push(current.trim());
+      current = '';
+      return;
+    }
+    current += token;
+  });
+  assignments.push(current.trim());
+  return assignments;
+};
 
 type CloudAssetRow = {
   remoteFileId: string;
@@ -180,5 +234,34 @@ describe('cloud asset upsert and the confirmation timestamp', () => {
     upsertRow(database, { remoteFileId: 'row', discoveredAt: NEWER_DISCOVERED_AT, uploadedAt: BEFORE_CYCLE });
 
     expect(readDiscoveredAt(database, 'row')).toBe(NEWER_DISCOVERED_AT);
+  });
+});
+
+describe('cloud asset upsert statement merging', () => {
+  test('when the cloud upsert is built, then every column it updates follows exactly one known merge rule', () => {
+    const setClause = statements.upsert
+      .replace(SQL_LINE_COMMENT, '')
+      .split(SET_CLAUSE_MARKER)[1]
+      .replace(/;\s*$/, '');
+    const assignments = splitTopLevelAssignments(normalizeWhitespace(setClause).trim());
+    const expressionByColumn = new Map(
+      assignments.map((assignment) => {
+        const separatorIndex = assignment.indexOf('=');
+        return [assignment.slice(0, separatorIndex).trim(), assignment.slice(separatorIndex + 1).trim()];
+      }),
+    );
+    const mergedColumns = KEPT_COLUMNS;
+    const classifiedColumns = [...ALWAYS_OVERWRITTEN_COLUMNS, ...mergedColumns, ...SPECIAL_RULE_COLUMNS];
+
+    expect(KEYS_KEPT_WHEN_INCOMING_IS_EMPTY).toHaveLength(KEPT_COLUMNS.length);
+    expect(expressionByColumn.size).toBe(assignments.length);
+    expect(new Set(classifiedColumns).size).toBe(classifiedColumns.length);
+    expect([...expressionByColumn.keys()].sort()).toEqual([...classifiedColumns].sort());
+    ALWAYS_OVERWRITTEN_COLUMNS.forEach((column) => {
+      expect(expressionByColumn.get(column)).toBe(`excluded.${column}`);
+    });
+    mergedColumns.forEach((column) => {
+      expect(expressionByColumn.get(column)).toBe(`COALESCE(excluded.${column}, cloud_asset.${column})`);
+    });
   });
 });

@@ -17,6 +17,7 @@ import {
   PhotoMonthSyncEntry,
   photosLocalDB,
 } from './database/photosLocalDB';
+import cloudAssetTable from './database/tables/cloud_asset';
 import {
   getPairedVideoPlainNameFromPhoto,
   getPhotoPlainNameFromPairedVideo,
@@ -219,11 +220,21 @@ const buildMonthReport = (params: {
   };
 };
 
+const KEYS_KEPT_WHEN_INCOMING_IS_EMPTY = new Set<keyof CloudAssetEntry>(
+  cloudAssetTable.KEYS_KEPT_WHEN_INCOMING_IS_EMPTY,
+);
+
 const hasSameStoredContent = (entry: CloudAssetEntry, storedAsset: CloudAssetEntry): boolean => {
   const comparedKeys = (Object.keys(entry) as (keyof CloudAssetEntry)[]).filter(
     (key) => key !== 'discoveredAt' && key !== 'thumbnailPath',
   );
-  return comparedKeys.every((key) => (entry[key] ?? null) === (storedAsset[key] ?? null));
+  return comparedKeys.every((key) => {
+    const incomingValue = entry[key] ?? null;
+    if (incomingValue === null && KEYS_KEPT_WHEN_INCOMING_IS_EMPTY.has(key)) {
+      return true;
+    }
+    return incomingValue === (storedAsset[key] ?? null);
+  });
 };
 
 /** Drops the entries identical to their stored row, keeping every one whose stored row is still provisional. */
