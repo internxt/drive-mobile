@@ -1,5 +1,8 @@
 import sqliteService from '../../SqliteService';
 import { photosLocalDB } from './photosLocalDB';
+import cloudAssetTable from './tables/cloud_asset';
+import photoDayFolderTable from './tables/photo_day_folder';
+import photoMonthSyncTable from './tables/photo_month_sync';
 
 jest.mock('../../SqliteService', () => ({
   __esModule: true,
@@ -916,6 +919,17 @@ describe('photosLocalDB cloud asset methods', () => {
     const [, sql] = mockSqlite.getAllAsync.mock.calls[0];
     expect(sql).toContain('status NOT IN (\'cloud_deleted\', \'deleted\')');
     expect(sql).not.toContain('status = \'synced\'');
+  });
+
+  test('when the cloud index is reset, then the cloud assets, the month sync marks and the day folders are all cleared', async () => {
+    await photosLocalDB.resetCloudAssets();
+
+    const executedStatements = mockSqlite.executeSql.mock.calls.map(([, statement]) => statement);
+    expect(executedStatements).toEqual([
+      photoMonthSyncTable.statements.reset,
+      cloudAssetTable.statements.reset,
+      photoDayFolderTable.statements.reset,
+    ]);
   });
 
   describe('when fetching pending assets', () => {
