@@ -879,8 +879,8 @@ class PhotoCloudBrowserService {
   }
 
   /**
-   * Builds the cloud asset entries the delta would write, pairing Live Photos and bursts against
-   * the union of what the local index already holds for these day folders and what just arrived.
+   * Builds the cloud asset entries the delta would write, pairing Live Photos and bursts within
+   * each day folder, against the union of what the local index already holds for it and what just arrived.
    *
    * @param params.alive - Files from the delta that are not trashed or deleted.
    * @param params.knownAssets - Assets already stored for the same day folders.
@@ -899,20 +899,11 @@ class PhotoCloudBrowserService {
     const { alive, knownAssets, deletedIds, structure, label } = params;
 
     const survivingAssets = knownAssets.filter((asset) => !deletedIds.has(asset.remoteFileId));
-    const knownNames = survivingAssets.map((asset) => asset.plainName ?? null);
-
-    const plainNameIndex = new Map<string, string>();
+    const survivingAssetsByFolderUuid = new Map<string, CloudAssetEntry[]>();
     for (const asset of survivingAssets) {
-      if (asset.plainName) plainNameIndex.set(asset.plainName.toLowerCase(), asset.remoteFileId);
+      const folderUuid = asset.folderUuid ?? '';
+      survivingAssetsByFolderUuid.set(folderUuid, [...(survivingAssetsByFolderUuid.get(folderUuid) ?? []), asset]);
     }
-    for (const [plainName, uuid] of this.buildPlainNameIndex(alive)) {
-      plainNameIndex.set(plainName, uuid);
-    }
-
-    const burstBaseSet = buildBurstBaseSet([
-      ...knownNames,
-      ...alive.map((file) => file.plainName),
-    ]);
 
     const dayFolderByUuid = new Map(structure.dayFolders.map((folder) => [folder.dayFolderUuid, folder]));
     const now = Date.now();
@@ -926,6 +917,21 @@ class PhotoCloudBrowserService {
       }
       const folderDate = new Date(dayFolder.year, dayFolder.month - 1, dayFolder.day).getTime();
       warnOnCreationTimeDayMismatch(filesInFolder, dayFolder, label);
+
+      const storedAssetsInFolder = survivingAssetsByFolderUuid.get(folderUuid) ?? [];
+      const plainNameIndex = new Map<string, string>();
+      for (const asset of storedAssetsInFolder) {
+        if (asset.plainName) {
+          plainNameIndex.set(asset.plainName.toLowerCase(), asset.remoteFileId);
+        }
+      }
+      for (const [plainName, uuid] of this.buildPlainNameIndex(filesInFolder)) {
+        plainNameIndex.set(plainName, uuid);
+      }
+      const burstBaseSet = buildBurstBaseSet([
+        ...storedAssetsInFolder.map((asset) => asset.plainName),
+        ...filesInFolder.map((file) => file.plainName),
+      ]);
 
       entries.push(
         ...this.buildCloudAssetEntries({

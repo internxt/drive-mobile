@@ -1612,6 +1612,39 @@ describe('PhotoCloudBrowser delta sync', () => {
     expect(report?.entries[0]).toEqual(expect.objectContaining({ burstRole: 'member', burstGroupId: 'rep-uuid' }));
   });
 
+  test('when a photo and a video with matching names arrive in different day folders, then they are not paired', async () => {
+    setupDeltaMonth([makeFolder('day-uuid', '15'), makeFolder('day-uuid-2', '16')]);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({
+      files: [
+        makeDeltaFile('photo-uuid', 'IMG_0042'),
+        makeDeltaFile('video-uuid', 'IMG_0042.livephoto', { type: 'mov', folderUuid: 'day-uuid-2' }),
+      ],
+      nextCursor: null,
+    });
+
+    const report = await photoCloudBrowser.syncMonthChanges(thisMonth);
+
+    expect(report?.entries.find((entry) => entry.remoteFileId === 'photo-uuid')).toEqual(
+      expect.objectContaining({ isLivePhoto: false, pairedRemoteFileId: null }),
+    );
+    expect(report?.entries.find((entry) => entry.remoteFileId === 'video-uuid')).toEqual(
+      expect.objectContaining({ livePhotoRole: null, pairedRemoteFileId: null }),
+    );
+  });
+
+  test('when burst members share a name with a representative stored in another day folder, then they do not join its group', async () => {
+    setupDeltaMonth([makeFolder('day-uuid', '15'), makeFolder('day-uuid-2', '16')]);
+    mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([makeStoredAsset('rep-uuid', 'IMG_0042')]);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({
+      files: [makeDeltaFile('member-uuid', 'IMG_0042.burst.1', { folderUuid: 'day-uuid-2' })],
+      nextCursor: null,
+    });
+
+    const report = await photoCloudBrowser.syncMonthChanges(thisMonth);
+
+    expect(report?.entries[0].burstRole).toBeUndefined();
+  });
+
   test('when a stored photo arrives in the trash, then it is reported as deleted and does not pair with anything', async () => {
     setupDeltaMonth();
     mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([
