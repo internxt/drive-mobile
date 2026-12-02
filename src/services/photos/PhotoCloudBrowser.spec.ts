@@ -491,6 +491,19 @@ describe('PhotoCloudBrowser.deleteAssetSyncPreservingCloudVisibility', () => {
     expect(mockPhotosLocalDB.deleteAssetSyncBulk).toHaveBeenCalledWith(['asset-1']);
   });
 
+  test.each(['cloud_deleted', 'deleted'])(
+    'when the backed-up photo is already marked as removed from the cloud, then no cloud entry is created and the sync row is still removed',
+    async (removedStatus) => {
+      mockPhotosLocalDB.getStatus.mockResolvedValueOnce(makeAssetSyncEntry({ status: removedStatus }));
+      mockPhotosLocalDB.getCloudAssetById.mockResolvedValueOnce(null);
+
+      await photoCloudBrowser.deleteAssetSyncPreservingCloudVisibility(['asset-1'], 'device-1');
+
+      expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+      expect(mockPhotosLocalDB.deleteAssetSyncBulk).toHaveBeenCalledWith(['asset-1']);
+    },
+  );
+
   test('when the cloud entry of one photo cannot be written, then the other photos are still handled and the failed one keeps its sync row for the next pass', async () => {
     mockPhotosLocalDB.getStatus
       .mockResolvedValueOnce(makeAssetSyncEntry({ assetId: 'asset-1', remoteFileId: 'remote-1' }))

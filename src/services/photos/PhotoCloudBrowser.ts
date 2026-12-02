@@ -6,7 +6,14 @@ import { logger } from 'src/services/common';
 import { driveFolderService } from 'src/services/drive/folder/driveFolder.service';
 import { buildBurstBaseSet, linkBurst } from './burst/BurstCloudLinker';
 import { isBurstMemberPlainName } from './burst/burst.constants';
-import { AssetSyncEntry, BurstRole, CloudAssetEntry, LivePhotoRole, photosLocalDB } from './database/photosLocalDB';
+import {
+  AssetSyncEntry,
+  AssetSyncStatus,
+  BurstRole,
+  CloudAssetEntry,
+  LivePhotoRole,
+  photosLocalDB,
+} from './database/photosLocalDB';
 import {
   getPairedVideoPlainNameFromPhoto,
   getPhotoPlainNameFromPairedVideo,
@@ -17,6 +24,7 @@ import { photosDeviceService } from './photosDeviceService';
 const HOUR_MS = 60 * 60 * 1000;
 const CACHE_TTL_MS = 24 * HOUR_MS;
 const PAGE_SIZE = 50;
+const REMOVED_FROM_DRIVE_STATUSES: AssetSyncStatus[] = ['deleted', 'cloud_deleted'];
 const MIN_MONTH_NUMBER = 1;
 const MAX_MONTH_NUMBER = 12;
 
@@ -318,7 +326,8 @@ class PhotoCloudBrowserService {
         logger.info(
           `[CloudBrowser] deleteAssetSyncPreservingCloudVisibility — assetId=${deletedAssetSyncEntry.assetId}, remoteFileId=${deletedAssetSyncEntry.remoteFileId}, hasExistingCloudRow=${!!existingCloudAsset}`,
         );
-        if (!existingCloudAsset) {
+        const isRemovedFromDrive = REMOVED_FROM_DRIVE_STATUSES.includes(deletedAssetSyncEntry.status);
+        if (!existingCloudAsset && !isRemovedFromDrive) {
           await this.localDB.upsertCloudAsset(this.buildCloudAssetEntry(deletedAssetSyncEntry, deviceId));
           logger.info(
             `[CloudBrowser] Synthesized cloud entry before local delete — remoteFileId=${deletedAssetSyncEntry.remoteFileId}, fileName=${deletedAssetSyncEntry.fileName ?? 'unknown'}`,
