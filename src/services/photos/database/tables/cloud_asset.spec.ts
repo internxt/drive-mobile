@@ -33,6 +33,23 @@ const KEPT_COLUMNS = [
   'burst_role',
   'burst_group_id',
 ];
+const EXPECTED_KEPT_KEYS = [
+  'fileId',
+  'thumbnailBucketId',
+  'thumbnailBucketFile',
+  'thumbnailType',
+  'plainName',
+  'extension',
+  'bucket',
+  'folderUuid',
+  'creationTimeApi',
+  'modificationTime',
+  'updatedAt',
+  'status',
+  'encryptVersion',
+  'burstRole',
+  'burstGroupId',
+];
 const ALWAYS_OVERWRITTEN_COLUMNS = [
   'device_id',
   'folder_date',
@@ -253,7 +270,12 @@ describe('cloud asset upsert statement merging', () => {
     const mergedColumns = KEPT_COLUMNS;
     const classifiedColumns = [...ALWAYS_OVERWRITTEN_COLUMNS, ...mergedColumns, ...SPECIAL_RULE_COLUMNS];
 
-    expect(KEYS_KEPT_WHEN_INCOMING_IS_EMPTY).toHaveLength(KEPT_COLUMNS.length);
+    expect([...KEYS_KEPT_WHEN_INCOMING_IS_EMPTY].sort()).toEqual([...EXPECTED_KEPT_KEYS].sort());
+    expect(
+      KEYS_KEPT_WHEN_INCOMING_IS_EMPTY.map((key) =>
+        key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`),
+      ).sort(),
+    ).toEqual([...KEPT_COLUMNS].sort());
     expect(expressionByColumn.size).toBe(assignments.length);
     expect(new Set(classifiedColumns).size).toBe(classifiedColumns.length);
     expect([...expressionByColumn.keys()].sort()).toEqual([...classifiedColumns].sort());
