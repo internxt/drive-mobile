@@ -546,7 +546,9 @@ describe('PhotoCloudBrowser.deleteAssetSyncPreservingCloudVisibility', () => {
       'device-1',
     );
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(expect.objectContaining({ remoteFileId: 'remote-2' }));
+    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
+      expect.objectContaining({ remoteFileId: 'remote-2' }),
+    );
     expect(mockPhotosLocalDB.deleteAssetSyncBulk).toHaveBeenCalledWith(['asset-2']);
     expect(removedCount).toBe(1);
   });
@@ -1475,6 +1477,7 @@ describe('PhotoCloudBrowser pairing during the full cloud sync', () => {
     await fetchJune2024();
 
     expect(upsertedEntry('member-uuid')).toBeUndefined();
+    expect(upsertedEntry('rep-uuid')).toBeDefined();
     expect(upsertedEntry('rep-uuid')?.burstRole).toBeUndefined();
     expect(upsertedEntry('rep-uuid')?.burstGroupId).toBeUndefined();
   });
@@ -1985,7 +1988,10 @@ describe('PhotoCloudBrowser full sync resilience', () => {
       { year: 2024, month: 7 },
       { year: 2024, month: 4 },
     ]);
-    mockPhotosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth.mockResolvedValue(new Set(['gone-uuid']));
+    const idsByMonth: Record<number, string> = { 4: 'april-uuid', 6: 'june-uuid', 7: 'july-uuid' };
+    mockPhotosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth.mockImplementation(
+      (_deviceId: string, _year: number, month: number) => Promise.resolve(new Set([idsByMonth[month]])),
+    );
     mockFolderService.getFolderContentByUuid.mockImplementation((folderUuid: string) => {
       if (folderUuid === 'day-06-uuid') return Promise.reject(new Error('Request failed with status code 502'));
       return Promise.resolve({ files: [] }) as never;
@@ -1993,7 +1999,9 @@ describe('PhotoCloudBrowser full sync resilience', () => {
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.markCloudDeleted).toHaveBeenCalledWith('gone-uuid');
+    expect(mockPhotosLocalDB.markCloudDeleted).toHaveBeenCalledWith('april-uuid');
+    expect(mockPhotosLocalDB.markCloudDeleted).toHaveBeenCalledWith('july-uuid');
+    expect(mockPhotosLocalDB.markCloudDeleted).not.toHaveBeenCalledWith('june-uuid');
   });
 
   test('when a known month is no longer in the cloud, then its sync marks are removed and discovered months keep theirs', async () => {
@@ -2038,7 +2046,7 @@ describe('PhotoCloudBrowser full sync freshness', () => {
     );
   });
 
-  test('when the photos of a month were refreshed by the delta but the full sync never read it, then the full sync still reads it', async () => {
+  test('when a month was never fully synced before, then the full sync fetches its photos', async () => {
     mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
     mockPhotosLocalDB.getMonthLastFullSyncAt.mockResolvedValue(null);
     setupMonthFetch(makeFile('file-uuid', 'IMG_0001'));
