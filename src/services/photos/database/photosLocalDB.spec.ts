@@ -1263,9 +1263,16 @@ describe('photosLocalDB month and day folder tracking', () => {
   });
 
   test('when a month is forgotten, then its day folders are forgotten with it', async () => {
+    const executeSql = jest.fn();
+    mockSqlite.transaction.mockImplementation(async (_name, scope) => {
+      await scope({ executeSql });
+    });
+
     await photosLocalDB.deleteMonthSyncEntry('device-1', 2026, 9);
 
-    const statements = mockSqlite.executeSql.mock.calls.map(([, stmt]) => stmt as string);
+    expect(mockSqlite.transaction).toHaveBeenCalledTimes(1);
+    expect(mockSqlite.executeSql).not.toHaveBeenCalled();
+    const statements = executeSql.mock.calls.map(([stmt]) => stmt as string);
     expect(statements.some((stmt) => stmt.includes('DELETE FROM photo_month_sync'))).toBe(true);
     expect(statements.some((stmt) => stmt.includes('DELETE FROM photo_day_folder'))).toBe(true);
   });

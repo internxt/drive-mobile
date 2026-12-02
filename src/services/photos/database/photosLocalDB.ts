@@ -1095,8 +1095,10 @@ class PhotosLocalDB {
   }
 
   async deleteMonthSyncEntry(deviceId: string, year: number, month: number): Promise<void> {
-    await sqliteService.executeSql(DB_NAME, photoMonthSyncTable.statements.delete, [deviceId, year, month]);
-    await sqliteService.executeSql(DB_NAME, photoDayFolderTable.statements.deleteByMonth, [deviceId, year, month]);
+    await sqliteService.transaction(DB_NAME, async (tx) => {
+      await tx.executeSql(photoMonthSyncTable.statements.delete, [deviceId, year, month]);
+      await tx.executeSql(photoDayFolderTable.statements.deleteByMonth, [deviceId, year, month]);
+    });
   }
 
   /**
