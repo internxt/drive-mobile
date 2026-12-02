@@ -90,6 +90,7 @@ const OLDER_MONTH_DELTA_TTL_MS = 30 * 60 * 1000;
  */
 const DELTA_COVERAGE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_LOGGED_FILES = 10;
+const UNCONFIRMED_DISCOVERED_AT = 0;
 
 /** What a delta pass applied to one month. */
 export interface DeltaMonthReport {
@@ -805,13 +806,20 @@ class PhotoCloudBrowserService {
       return null;
     }
 
+    await this.removeVanishedDayFolders(structure.removedFolders);
+
     const dayFolderUuids = structure.dayFolders.map((folder) => folder.dayFolderUuid);
     if (dayFolderUuids.length === 0) {
       logger.info(`[CloudDelta] ${label} — month has no day folders`);
       return null;
     }
 
-    const files = await this.fetchDeltaFiles(dayFolderUuids, month.lastServerUpdatedAt);
+    const addedFolderUuids = new Set(structure.addedFolders.map((folder) => folder.dayFolderUuid));
+    const files = await this.fetchDeltaFiles({
+      knownDayFolderUuids: dayFolderUuids.filter((uuid) => !addedFolderUuids.has(uuid)),
+      addedDayFolderUuids: dayFolderUuids.filter((uuid) => addedFolderUuids.has(uuid)),
+      lastServerUpdatedAt: month.lastServerUpdatedAt,
+    });
     const deleted = files.filter((file) => isDeletedStatus(file.status));
     const alive = files.filter((file) => !isDeletedStatus(file.status));
 
@@ -822,6 +830,7 @@ class PhotoCloudBrowserService {
     const report = buildMonthReport({ structure, entries, files, deleted, knownAssets });
 
     await this.applyDeltaChanges({ month, entries, deleted, files, isCurrentDevice });
+    await this.localDB.upsertDayFolders(structure.addedFolders);
     this.logDeltaCycle(label, report, alive.length, deleted.length);
     return report;
   }
@@ -834,6 +843,8 @@ class PhotoCloudBrowserService {
    * @returns The month's day folders plus what changed, or null if the month folder is gone.
    */
   private async refreshMonthStructure(month: PhotoMonthSyncEntry): Promise<MonthStructureRefresh | null> {
+    const knownFolders = await this.localDB.getDayFoldersByMonth(month.deviceId, month.year, month.month);
+
     let cloudFolders: FetchPaginatedFolder[];
     try {
       cloudFolders = await this.listAllFolders(month.monthFolderUuid);
@@ -843,26 +854,61 @@ class PhotoCloudBrowserService {
     }
 
     const dayFolders = cloudFolders.map((folder) => toDayFolderEntry(folder, month));
-    const knownFolders = await this.localDB.getDayFoldersByMonth(month.deviceId, month.year, month.month);
     const knownUuids = new Set(knownFolders.map((folder) => folder.dayFolderUuid));
     const cloudUuids = new Set(dayFolders.map((folder) => folder.dayFolderUuid));
 
     const addedFolders = dayFolders.filter((folder) => !knownUuids.has(folder.dayFolderUuid));
     const removedFolders = knownFolders.filter((folder) => !cloudUuids.has(folder.dayFolderUuid));
 
-    await this.localDB.upsertDayFolders(addedFolders);
-    await this.localDB.deleteDayFolders(removedFolders.map((folder) => folder.dayFolderUuid));
-
     return { dayFolders, addedFolders, removedFolders };
   }
 
-  /** Follows the delta endpoint's cursor pagination for every batch of day folders it accepts at once. */
-  private async fetchDeltaFiles(
-    dayFolderUuids: string[],
-    lastServerUpdatedAt: number | null,
-  ): Promise<DriveFileData[]> {
+  /**
+   * Marks the confirmed photos of day folders that no longer exist in Drive as deleted, then drops
+   * the folder records. Provisional rows (`discoveredAt` 0) are left for the upload that created them.
+   */
+  private async removeVanishedDayFolders(removedFolders: PhotoDayFolderEntry[]): Promise<void> {
+    if (removedFolders.length === 0) {
+      return;
+    }
+
+    const removedFolderUuids = removedFolders.map((folder) => folder.dayFolderUuid);
+    const storedAssets = await this.localDB.getCloudAssetsByFolderUuids(removedFolderUuids);
+    const confirmedIds = new Set(
+      storedAssets
+        .filter((asset) => asset.discoveredAt !== UNCONFIRMED_DISCOVERED_AT)
+        .map((asset) => asset.remoteFileId),
+    );
+
+    const removedCount = await this.markMissingAsCloudDeleted({ knownIds: confirmedIds, foundIds: new Set() });
+    await this.localDB.deleteDayFolders(removedFolderUuids);
+
+    if (removedCount > 0) {
+      this.notifyCloudIndexUpdated();
+    }
+  }
+
+  /**
+   * Follows the delta endpoint's cursor pagination for every batch of day folders it accepts at once.
+   * Known folders are asked from just before the last sync; added ones from the beginning.
+   */
+  private async fetchDeltaFiles(params: {
+    knownDayFolderUuids: string[];
+    addedDayFolderUuids: string[];
+    lastServerUpdatedAt: number | null;
+  }): Promise<DriveFileData[]> {
+    const { knownDayFolderUuids, addedDayFolderUuids, lastServerUpdatedAt } = params;
     const since = Math.max(0, (lastServerUpdatedAt ?? 0) - DELTA_OVERLAP_MS);
-    const updatedAt = new Date(since).toISOString();
+
+    const knownFiles = await this.fetchDeltaFilesSince(knownDayFolderUuids, new Date(since).toISOString());
+    const addedFiles = await this.fetchDeltaFilesSince(addedDayFolderUuids, undefined);
+    return [...knownFiles, ...addedFiles];
+  }
+
+  private async fetchDeltaFilesSince(
+    dayFolderUuids: string[],
+    updatedAt: string | undefined,
+  ): Promise<DriveFileData[]> {
     const files: DriveFileData[] = [];
 
     for (let i = 0; i < dayFolderUuids.length; i += FOLDER_DELTA_MAX_FOLDER_UUIDS) {

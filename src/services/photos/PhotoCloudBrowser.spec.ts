@@ -1527,6 +1527,14 @@ describe('PhotoCloudBrowser delta sync', () => {
       ...extra,
     }) as any;
 
+  const makeKnownDayFolder = (dayFolderUuid: string, day: number) => ({
+    dayFolderUuid,
+    deviceId: 'd1-uuid',
+    year: thisMonth.year,
+    month: thisMonth.month,
+    day,
+  });
+
   const setupDeltaMonth = (dayFolders = [makeFolder('day-uuid', '15')]) => {
     mockFolderService.getFolderFolders.mockResolvedValueOnce({ folders: dayFolders });
   };
@@ -1543,6 +1551,10 @@ describe('PhotoCloudBrowser delta sync', () => {
 
   test('when a month is checked, then the delta is asked for its day folders from a window that starts before the last sync', async () => {
     setupDeltaMonth([makeFolder('day-uuid', '15'), makeFolder('day-uuid-2', '16')]);
+    mockPhotosLocalDB.getDayFoldersByMonth.mockResolvedValue([
+      makeKnownDayFolder('day-uuid', 15),
+      makeKnownDayFolder('day-uuid-2', 16),
+    ]);
     const lastServerUpdatedAt = new Date('2026-09-01T10:00:00.000Z').getTime();
 
     await photoCloudBrowser.syncMonthChanges({ ...thisMonth, lastServerUpdatedAt });
@@ -1711,6 +1723,35 @@ describe('PhotoCloudBrowser delta sync', () => {
     ]);
   });
 
+  test('when the files of a new day folder fail to load, then the folder is not remembered and the next cycle asks for it from the beginning', async () => {
+    setupDeltaMonth([makeFolder('day-uuid', '15'), makeFolder('day-uuid-new', '16')]);
+    mockPhotosLocalDB.getDayFoldersByMonth.mockResolvedValue([makeKnownDayFolder('day-uuid', 15)]);
+    mockFolderService.getFolderDeltaChanges.mockRejectedValueOnce(new Error('network down'));
+    const lastServerUpdatedAt = new Date('2026-09-01T10:00:00.000Z').getTime();
+
+    await expect(photoCloudBrowser.syncMonthChanges({ ...thisMonth, lastServerUpdatedAt })).rejects.toThrow();
+
+    expect(mockPhotosLocalDB.upsertDayFolders).not.toHaveBeenCalled();
+
+    setupDeltaMonth([makeFolder('day-uuid', '15'), makeFolder('day-uuid-new', '16')]);
+    await photoCloudBrowser.syncMonthChanges({ ...thisMonth, lastServerUpdatedAt });
+
+    expect(mockFolderService.getFolderDeltaChanges).toHaveBeenLastCalledWith(
+      expect.objectContaining({ folderUuids: ['day-uuid-new'], updatedAt: undefined }),
+    );
+  });
+
+  test('when the files of a new day folder load fine, then the folder is remembered', async () => {
+    setupDeltaMonth([makeFolder('day-uuid', '15'), makeFolder('day-uuid-new', '16')]);
+    mockPhotosLocalDB.getDayFoldersByMonth.mockResolvedValue([makeKnownDayFolder('day-uuid', 15)]);
+
+    await photoCloudBrowser.syncMonthChanges(thisMonth);
+
+    expect(mockPhotosLocalDB.upsertDayFolders).toHaveBeenCalledWith([
+      expect.objectContaining({ dayFolderUuid: 'day-uuid-new' }),
+    ]);
+  });
+
   test('when a day folder known locally is gone from the cloud, then it is counted as removed', async () => {
     setupDeltaMonth([makeFolder('day-uuid', '15')]);
     mockPhotosLocalDB.getDayFoldersByMonth.mockResolvedValue([
@@ -1721,6 +1762,76 @@ describe('PhotoCloudBrowser delta sync', () => {
     const report = await photoCloudBrowser.syncMonthChanges(thisMonth);
 
     expect(report?.removedDayFolders).toBe(1);
+  });
+
+  test('when a day folder known locally is gone from the cloud, then its confirmed photos are marked as deleted before the folder record is removed', async () => {
+    setupDeltaMonth([makeFolder('day-uuid', '15')]);
+    mockPhotosLocalDB.getDayFoldersByMonth.mockResolvedValue([
+      makeKnownDayFolder('day-uuid', 15),
+      makeKnownDayFolder('day-uuid-gone', 14),
+    ]);
+    mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockImplementation(async (folderUuids: string[]) =>
+      folderUuids.includes('day-uuid-gone')
+        ? [makeStoredAsset('gone-file', 'IMG_0001', { folderUuid: 'day-uuid-gone' })]
+        : [],
+    );
+
+    await photoCloudBrowser.syncMonthChanges(thisMonth);
+
+    expect(mockPhotosLocalDB.markCloudDeleted).toHaveBeenCalledWith('gone-file');
+    expect(mockPhotosLocalDB.deleteCloudAsset).toHaveBeenCalledWith('gone-file');
+    expect(mockPhotosLocalDB.markCloudDeleted.mock.invocationCallOrder[0]).toBeLessThan(
+      mockPhotosLocalDB.deleteDayFolders.mock.invocationCallOrder[0],
+    );
+    expect(mockPhotosLocalDB.deleteDayFolders).toHaveBeenCalledWith(['day-uuid-gone']);
+  });
+
+  test('when a day folder known locally is gone from the cloud, then its provisional photos are left alone', async () => {
+    setupDeltaMonth([makeFolder('day-uuid', '15')]);
+    mockPhotosLocalDB.getDayFoldersByMonth.mockResolvedValue([
+      makeKnownDayFolder('day-uuid', 15),
+      makeKnownDayFolder('day-uuid-gone', 14),
+    ]);
+    mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockImplementation(async (folderUuids: string[]) =>
+      folderUuids.includes('day-uuid-gone')
+        ? [makeStoredAsset('provisional-file', 'IMG_0002', { folderUuid: 'day-uuid-gone', discoveredAt: 0 })]
+        : [],
+    );
+
+    await photoCloudBrowser.syncMonthChanges(thisMonth);
+
+    expect(mockPhotosLocalDB.markCloudDeleted).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.deleteDayFolders).toHaveBeenCalledWith(['day-uuid-gone']);
+  });
+
+  test('when the cloud month has no day folders left, then the photos of the folders known locally are still marked as deleted', async () => {
+    setupDeltaMonth([]);
+    mockPhotosLocalDB.getDayFoldersByMonth.mockResolvedValue([makeKnownDayFolder('day-uuid-gone', 14)]);
+    mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([
+      makeStoredAsset('gone-file', 'IMG_0001', { folderUuid: 'day-uuid-gone' }),
+    ]);
+
+    const report = await photoCloudBrowser.syncMonthChanges(thisMonth);
+
+    expect(report).toBeNull();
+    expect(mockPhotosLocalDB.markCloudDeleted).toHaveBeenCalledWith('gone-file');
+    expect(mockPhotosLocalDB.deleteDayFolders).toHaveBeenCalledWith(['day-uuid-gone']);
+  });
+
+  test('when a day folder is new in the cloud, then its files are asked for from the beginning while known folders keep the window', async () => {
+    setupDeltaMonth([makeFolder('day-uuid', '15'), makeFolder('day-uuid-new', '16')]);
+    mockPhotosLocalDB.getDayFoldersByMonth.mockResolvedValue([makeKnownDayFolder('day-uuid', 15)]);
+    const lastServerUpdatedAt = new Date('2026-09-01T10:00:00.000Z').getTime();
+
+    await photoCloudBrowser.syncMonthChanges({ ...thisMonth, lastServerUpdatedAt });
+
+    const requests = mockFolderService.getFolderDeltaChanges.mock.calls.map(([params]) => params);
+    expect(requests).toContainEqual(
+      expect.objectContaining({ folderUuids: ['day-uuid'], updatedAt: '2026-09-01T09:59:00.000Z' }),
+    );
+    const newFolderRequest = requests.find((params) => params.folderUuids.includes('day-uuid-new'));
+    expect(newFolderRequest?.folderUuids).toEqual(['day-uuid-new']);
+    expect(newFolderRequest?.updatedAt).toBeUndefined();
   });
 
   test('when the month folder no longer exists, then no delta is asked for and the month is left to the full sync', async () => {
