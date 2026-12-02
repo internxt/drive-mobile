@@ -987,7 +987,12 @@ class PhotoCloudBrowserService {
     const survivingAssetsByFolderUuid = new Map<string, CloudAssetEntry[]>();
     for (const asset of survivingAssets) {
       const folderUuid = asset.folderUuid ?? '';
-      survivingAssetsByFolderUuid.set(folderUuid, [...(survivingAssetsByFolderUuid.get(folderUuid) ?? []), asset]);
+      const assetsInFolder = survivingAssetsByFolderUuid.get(folderUuid);
+      if (assetsInFolder) {
+        assetsInFolder.push(asset);
+      } else {
+        survivingAssetsByFolderUuid.set(folderUuid, [asset]);
+      }
     }
 
     const dayFolderByUuid = new Map(structure.dayFolders.map((folder) => [folder.dayFolderUuid, folder]));
