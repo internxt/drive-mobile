@@ -1266,6 +1266,13 @@ class PhotoCloudBrowserService {
       );
       const monthSet = new Set(cloudMonths.map((m) => `${m.year}:${m.month}`));
 
+      const knownMonthEntries = await this.localDB.getMonthSyncEntriesByDevice(deviceId);
+      for (const entry of knownMonthEntries) {
+        if (!discoveredSet.has(`${deviceId}:${entry.year}:${entry.month}`)) {
+          await this.localDB.deleteMonthSyncEntry(deviceId, entry.year, entry.month);
+        }
+      }
+
       if (currentDeviceId && deviceId === currentDeviceId) {
         const syncedMonths = await this.localDB.getSyncedMonths(cycleStartedAt);
         const isRecreatedDeviceFolder = cloudMonths.length === 0 && syncedMonths.length > 0;

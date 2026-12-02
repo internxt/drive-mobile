@@ -1852,6 +1852,26 @@ describe('PhotoCloudBrowser full sync resilience', () => {
     expect(mockPhotosLocalDB.markCloudDeleted).toHaveBeenCalledWith('gone-uuid');
   });
 
+  test('when a known month is no longer in the cloud, then its sync marks are removed and discovered months keep theirs', async () => {
+    setupTwoMonths();
+    const knownMonth = (month: number) => ({
+      deviceId: 'd1-uuid',
+      year: 2024,
+      month,
+      monthFolderUuid: `m0${month}-uuid`,
+      lastServerUpdatedAt: null,
+      lastDeltaCheckAt: null,
+      lastFullSyncAt: null,
+    });
+    mockPhotosLocalDB.getMonthSyncEntriesByDevice.mockResolvedValue([knownMonth(4), knownMonth(6)]);
+    mockFolderService.getFolderContentByUuid.mockResolvedValue({ files: [] } as never);
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
+
+    expect(mockPhotosLocalDB.deleteMonthSyncEntry).toHaveBeenCalledWith('d1-uuid', 2024, 4);
+    expect(mockPhotosLocalDB.deleteMonthSyncEntry).not.toHaveBeenCalledWith('d1-uuid', 2024, 6);
+  });
+
   test('when every month fails, then the cycle still finishes instead of failing', async () => {
     setupTwoMonths();
     mockFolderService.getFolderContentByUuid.mockImplementation(() =>
