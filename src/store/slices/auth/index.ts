@@ -14,6 +14,7 @@ import authService from '../../../services/AuthService';
 import { clearCredentials, setCredentials } from '../../../services/native/InternxtAuthCredentialsModule';
 import notificationsService from '../../../services/NotificationsService';
 import { clearMailLocalData } from '../../../services/mail/clearMailLocalData';
+import { photosLocalDB } from '../../../services/photos/database/photosLocalDB';
 import { default as userService } from '../../../services/UserService';
 import { AsyncStorageKey, NotificationType } from '../../../types';
 import { driveActions } from '../drive';
@@ -164,6 +165,8 @@ export const signInThunk = createAsyncThunk<
       user: userToSave,
     }),
   );
+
+  photosLocalDB.open();
 
   authService.emitLoginEvent();
   return {

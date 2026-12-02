@@ -6,6 +6,7 @@ import { logger } from 'src/services/common';
 import { driveFolderService, FOLDER_DELTA_MAX_FOLDER_UUIDS } from 'src/services/drive/folder/driveFolder.service';
 import { buildBurstBaseSet, linkBurst } from './burst/BurstCloudLinker';
 import { isBurstMemberPlainName } from './burst/burst.constants';
+import { PhotosDatabaseClosedError } from './errors';
 import {
   AssetSyncEntry,
   AssetSyncStatus,
@@ -341,27 +342,6 @@ class PhotoCloudBrowserService {
     };
   }
 
-  /**
-   * Resolves once every queued month backfill (see `queueMonthBackfill`), including trailing re-runs, has settled.
-   * With `timeoutMs`, resolves after that long even if some backfill has not settled.
-   */
-  async waitForPendingCloudIndexUpdates(timeoutMs?: number): Promise<void> {
-    if (timeoutMs === undefined) {
-      return this.drainMonthBackfills();
-    }
-    let timeoutHandle: ReturnType<typeof setTimeout>;
-    const timedOut = new Promise<void>((resolve) => {
-      timeoutHandle = setTimeout(resolve, timeoutMs);
-    });
-    return Promise.race([this.drainMonthBackfills().finally(() => clearTimeout(timeoutHandle)), timedOut]);
-  }
-
-  private async drainMonthBackfills(): Promise<void> {
-    while (this.inFlightMonthBackfills.size > 0) {
-      await Promise.all(this.inFlightMonthBackfills.values());
-    }
-  }
-
   private notifyCloudIndexUpdated(): void {
     this.cloudIndexUpdateSubscribers.forEach((callback) => {
       try {
@@ -475,6 +455,11 @@ class PhotoCloudBrowserService {
         return count;
       })
       .catch((err: unknown) => {
+        if (err instanceof PhotosDatabaseClosedError) {
+          this.pendingMonthBackfillReruns.delete(key);
+          logger.info(`[CloudBrowser] Backfill ${context} stopped for ${deviceId} ${year}/${month}: database closed`);
+          return 0;
+        }
         logger.warn(`[CloudBrowser] Backfill ${context} failed for ${deviceId} ${year}/${month}: ${err}`);
         return 0;
       })
@@ -583,6 +568,9 @@ class PhotoCloudBrowserService {
           );
         }
       } catch (error) {
+        if (error instanceof PhotosDatabaseClosedError) {
+          throw error;
+        }
         logger.warn(
           `[CloudBrowser] Could not preserve cloud visibility for assetId=${deletedAssetSyncEntry.assetId}, keeping its asset_sync row: ${error}`,
         );
@@ -750,6 +738,7 @@ class PhotoCloudBrowserService {
       );
       const CONCURRENCY = 3;
       let cursor = 0;
+      let isDatabaseClosed = false;
       const staleMonths: string[] = [];
       const worker = async (): Promise<void> => {
         while (cursor < monthsToFullSync.length) {
@@ -769,12 +758,22 @@ class PhotoCloudBrowserService {
               cycleStartedAt,
             });
           } catch (error) {
+            if (error instanceof PhotosDatabaseClosedError) {
+              isDatabaseClosed = true;
+              cursor = monthsToFullSync.length;
+              return;
+            }
             staleMonths.push(formatMonthLabel(target));
             logger.error(`[CloudBrowser] ${formatMonthLabel(target)} — could not be refreshed`, { error });
           }
         }
       };
       await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+
+      if (isDatabaseClosed) {
+        logger.info('[CloudBrowser] Full sync stopped: database closed');
+        return;
+      }
 
       if (staleMonths.length > 0) {
         logger.warn(`[CloudBrowser] ${staleMonths.length} month(s) left stale this cycle: ${staleMonths.join(', ')}`);
@@ -822,6 +821,10 @@ class PhotoCloudBrowserService {
           options.onMonthFetched?.();
         }
       } catch (error) {
+        if (error instanceof PhotosDatabaseClosedError) {
+          logger.info('[CloudDelta] Delta stopped: database closed');
+          return;
+        }
         logger.error(`[CloudDelta] ${formatMonthLabel(month)} — delta failed`, { error });
       }
     }

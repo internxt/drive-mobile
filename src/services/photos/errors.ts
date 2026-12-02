@@ -22,3 +22,10 @@ export class PhotoDeviceNameConflictError extends Error {
     this.name = 'PhotoDeviceNameConflictError';
   }
 }
+
+export class PhotosDatabaseClosedError extends Error {
+  constructor() {
+    super('The photos database is closed');
+    this.name = 'PhotosDatabaseClosedError';
+  }
+}

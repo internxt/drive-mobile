@@ -1,4 +1,5 @@
 import sqliteService from '../../SqliteService';
+import { PhotosDatabaseClosedError } from '../errors';
 import { photosLocalDB } from './photosLocalDB';
 import cloudAssetTable from './tables/cloud_asset';
 import photoDayFolderTable from './tables/photo_day_folder';
@@ -1390,5 +1391,60 @@ describe('photosLocalDB month and day folder tracking', () => {
     const result = await photosLocalDB.getMonthLastFullSyncAt('device-1', 2026, 9);
 
     expect(result).toBe(1788350000000);
+  });
+});
+
+describe('photosLocalDB while closed', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    photosLocalDB.close();
+  });
+
+  afterEach(() => {
+    photosLocalDB.open();
+  });
+
+  test('when the database is closed, then writes to every table are refused and no statement runs', async () => {
+    await expect(photosLocalDB.markSynced('asset-1', 'remote-1', null)).rejects.toBeInstanceOf(
+      PhotosDatabaseClosedError,
+    );
+    await expect(photosLocalDB.markPendingBulk([{ assetId: 'asset-1' }])).rejects.toBeInstanceOf(
+      PhotosDatabaseClosedError,
+    );
+    await expect(photosLocalDB.deleteCloudAsset('remote-1')).rejects.toBeInstanceOf(PhotosDatabaseClosedError);
+    await expect(photosLocalDB.setMonthLastDeltaCheckAt('device-1', 2024, 6, 1)).rejects.toBeInstanceOf(
+      PhotosDatabaseClosedError,
+    );
+    await expect(photosLocalDB.deleteDayFolders([])).rejects.toBeInstanceOf(PhotosDatabaseClosedError);
+
+    expect(mockSqlite.executeSql).not.toHaveBeenCalled();
+    expect(mockSqlite.executeBulk).not.toHaveBeenCalled();
+  });
+
+  test('when the database is closed, then the sign out wipe still runs', async () => {
+    await photosLocalDB.reset();
+    await photosLocalDB.resetCloudAssets();
+
+    expect(mockSqlite.executeSql).toHaveBeenCalledWith('photos_sync.db', expect.any(String));
+  });
+
+  test('when the database is closed, then reads still work', async () => {
+    mockSqlite.getFirstAsync.mockResolvedValueOnce({ result: 1 });
+
+    await expect(photosLocalDB.hasAnyAssetSyncEntry()).resolves.toBe(true);
+  });
+
+  test('when the database is closed and gets initialized, then writes are still refused', async () => {
+    await photosLocalDB.init();
+
+    await expect(photosLocalDB.markError('asset-1', 'failed')).rejects.toBeInstanceOf(PhotosDatabaseClosedError);
+  });
+
+  test('when the database is reopened, then writes work again', async () => {
+    photosLocalDB.open();
+
+    await photosLocalDB.markError('asset-1', 'failed');
+
+    expect(mockSqlite.executeSql).toHaveBeenCalledTimes(1);
   });
 });
