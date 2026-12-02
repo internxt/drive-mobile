@@ -1772,11 +1772,16 @@ describe('PhotoCloudBrowser delta sync', () => {
   test('when the files of a new day folder fail to load, then the folder is not remembered and the next cycle asks for it from the beginning', async () => {
     setupDeltaMonth([makeFolder('day-uuid', '15'), makeFolder('day-uuid-new', '16')]);
     mockPhotosLocalDB.getDayFoldersByMonth.mockResolvedValue([makeKnownDayFolder('day-uuid', 15)]);
-    mockFolderService.getFolderDeltaChanges.mockRejectedValueOnce(new Error('network down'));
+    mockFolderService.getFolderDeltaChanges
+      .mockResolvedValueOnce({ files: [], nextCursor: null })
+      .mockRejectedValueOnce(new Error('network down'));
     const lastServerUpdatedAt = new Date('2026-09-01T10:00:00.000Z').getTime();
 
     await expect(photoCloudBrowser.syncMonthChanges({ ...thisMonth, lastServerUpdatedAt })).rejects.toThrow();
 
+    expect(mockFolderService.getFolderDeltaChanges).toHaveBeenLastCalledWith(
+      expect.objectContaining({ folderUuids: ['day-uuid-new'], updatedAt: undefined }),
+    );
     expect(mockPhotosLocalDB.upsertDayFolders).not.toHaveBeenCalled();
 
     setupDeltaMonth([makeFolder('day-uuid', '15'), makeFolder('day-uuid-new', '16')]);
