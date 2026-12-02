@@ -921,13 +921,13 @@ describe('photosLocalDB cloud asset methods', () => {
     expect(sql).not.toContain('status = \'synced\'');
   });
 
-  test('when the cloud index is reset, then the cloud assets, the month sync marks and the day folders are all cleared', async () => {
+  test('when the cloud index is reset, then the cloud assets are cleared first, followed by the month sync marks and the day folders', async () => {
     await photosLocalDB.resetCloudAssets();
 
     const executedStatements = mockSqlite.executeSql.mock.calls.map(([, statement]) => statement);
     expect(executedStatements).toEqual([
-      photoMonthSyncTable.statements.reset,
       cloudAssetTable.statements.reset,
+      photoMonthSyncTable.statements.reset,
       photoDayFolderTable.statements.reset,
     ]);
   });

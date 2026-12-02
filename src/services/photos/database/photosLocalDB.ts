@@ -871,8 +871,8 @@ class PhotosLocalDB {
   }
 
   async resetCloudAssets(): Promise<void> {
-    await sqliteService.executeSql(DB_NAME, photoMonthSyncTable.statements.reset);
     await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.reset);
+    await sqliteService.executeSql(DB_NAME, photoMonthSyncTable.statements.reset);
     await sqliteService.executeSql(DB_NAME, photoDayFolderTable.statements.reset);
   }
 
