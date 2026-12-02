@@ -868,7 +868,7 @@ class PhotoCloudBrowserService {
 
     const report = buildMonthReport({ structure, entries, files, deleted, knownAssets });
 
-    await this.applyDeltaChanges({ month, entries, deleted, files, isCurrentDevice });
+    await this.applyDeltaChanges({ month, entries, receivedEntries: builtEntries, deleted, files, isCurrentDevice });
     await this.localDB.upsertDayFolders(structure.addedFolders);
     this.logDeltaCycle(label, report, alive.length, deleted.length);
     return report;
@@ -1044,6 +1044,7 @@ class PhotoCloudBrowserService {
    *
    * @param params.month - Month the changes belong to.
    * @param params.entries - Entries to store.
+   * @param params.receivedEntries - Every live photo the delta returned, including the ones identical to the stored row.
    * @param params.deleted - Files the delta reported as trashed or deleted.
    * @param params.files - Every file the delta returned, used for the new high-water mark.
    * @param params.isCurrentDevice - Whether the month belongs to this device, which is the only
@@ -1052,11 +1053,12 @@ class PhotoCloudBrowserService {
   private async applyDeltaChanges(params: {
     month: PhotoMonthSyncEntry;
     entries: CloudAssetEntry[];
+    receivedEntries: CloudAssetEntry[];
     deleted: DriveFileData[];
     files: DriveFileData[];
     isCurrentDevice: boolean;
   }): Promise<void> {
-    const { month, entries, deleted, files, isCurrentDevice } = params;
+    const { month, entries, receivedEntries, deleted, files, isCurrentDevice } = params;
     const { deviceId, year, month: monthNumber } = month;
 
     await this.evictStaleThumbnailCacheFiles(entries);
@@ -1069,9 +1071,9 @@ class PhotoCloudBrowserService {
       await this.localDB.deleteCloudAsset(file.uuid);
     }
 
-    if (isCurrentDevice && entries.length > 0) {
+    if (isCurrentDevice && receivedEntries.length > 0) {
       const cloudDeletedIds = await this.localDB.getCloudDeletedRemoteIdsByCreationMonth(year, monthNumber);
-      const reappeared = entries.map((entry) => entry.remoteFileId).filter((id) => cloudDeletedIds.has(id));
+      const reappeared = receivedEntries.map((entry) => entry.remoteFileId).filter((id) => cloudDeletedIds.has(id));
       if (reappeared.length > 0) {
         await this.localDB.revertCloudDeleted(reappeared);
         logger.info(`[CloudDelta] ${formatMonthLabel(month)} — ${reappeared.length} photo(s) back from deleted`);
