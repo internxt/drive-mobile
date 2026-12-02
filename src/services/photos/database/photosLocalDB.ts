@@ -1123,18 +1123,6 @@ class PhotosLocalDB {
     await sqliteService.executeSql(DB_NAME, photoDayFolderTable.statements.deleteByUuids(placeholders), dayFolderUuids);
   }
 
-  async countKnownFolders(): Promise<{ months: number; days: number }> {
-    const monthRow = await sqliteService.getFirstAsync<{ total: number }>(
-      DB_NAME,
-      photoMonthSyncTable.statements.countAll,
-    );
-    const dayRow = await sqliteService.getFirstAsync<{ total: number }>(
-      DB_NAME,
-      photoDayFolderTable.statements.countAll,
-    );
-    return { months: monthRow?.total ?? 0, days: dayRow?.total ?? 0 };
-  }
-
   /**
    * Fills `photo_day_folder` from the day folders `cloud_asset` already knows. Only runs while the
    * table is empty.
