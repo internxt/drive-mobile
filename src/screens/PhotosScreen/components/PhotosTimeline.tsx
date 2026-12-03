@@ -10,6 +10,8 @@ import {
   GroupBoundary,
   buildFlatTimeline,
   findGroupForIndex,
+  getGroupSyncStatus,
+  GroupSyncStatusInputs,
   getWithheldPhotoPositions,
   withholdPhotosInsertedAbove,
   WithheldPhotoPositions,
@@ -25,7 +27,7 @@ export interface PhotosTimelineHandle {
   scrollToTop: () => void;
 }
 
-export type TimelineDateGroup = { group: PhotoDateGroup; syncStatus: GroupSyncStatus };
+export type TimelineDateGroup = { group: PhotoDateGroup };
 
 const resolveOverlaySyncStatus = ({
   isSelectMode,
@@ -64,7 +66,6 @@ const SKELETON_GROUP: TimelineDateGroup = {
       mediaType: 'photo' as const,
     })),
   },
-  syncStatus: { type: 'none' },
 };
 const SKELETON_PHOTO_IDS = new Set(SKELETON_GROUP.group.photos.map((photo) => photo.id));
 
@@ -86,6 +87,7 @@ const CONTENT_STYLE_REFRESHING = { paddingTop: 0, paddingBottom: LIST_PADDING_BO
 
 interface PhotosTimelineProps {
   assetsGroupsByDate: TimelineDateGroup[];
+  syncStatusInputs: GroupSyncStatusInputs;
   isLoading?: boolean;
   onPhotoPress?: (id: string) => void;
   onPhotoLongPress?: (id: string) => void;
@@ -109,6 +111,7 @@ const PhotosTimeline = forwardRef<PhotosTimelineHandle, PhotosTimelineProps>(
   (
     {
       assetsGroupsByDate,
+      syncStatusInputs,
       isLoading,
       onPhotoPress,
       onPhotoLongPress,
@@ -355,10 +358,12 @@ const PhotosTimeline = forwardRef<PhotosTimelineHandle, PhotosTimelineProps>(
           isSelectMode: !!isSelectMode,
           selectedCount: selectedIds?.size ?? 0,
           isAtListTop,
-          currentSyncStatus: currentBoundary?.syncStatus ?? { type: 'none' },
+          currentSyncStatus: currentBoundary
+            ? getGroupSyncStatus({ group: currentBoundary.group, ...syncStatusInputs })
+            : { type: 'none' },
           totalAssetsCount,
         }),
-      [isSelectMode, selectedIds, isAtListTop, currentBoundary, totalAssetsCount],
+      [isSelectMode, selectedIds, isAtListTop, currentBoundary, syncStatusInputs, totalAssetsCount],
     );
 
     let contentContainerStyle: ViewStyle = CONTENT_STYLE;

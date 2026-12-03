@@ -1,6 +1,5 @@
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { CloudAssetEntry } from 'src/services/photos/database/photosLocalDB';
-import { GroupSyncStatus } from '../components/GroupHeader/PhotosGroupHeader';
 import { TimelineDateGroup } from '../components/PhotosTimeline';
 import { PhotoDateGroup, PhotoItem } from '../types';
 import {
@@ -57,10 +56,7 @@ const makeDateGroup = (overrides: Partial<PhotoDateGroup> = {}): PhotoDateGroup 
   ...overrides,
 });
 
-const makeTimelineGroup = (
-  group: PhotoDateGroup,
-  syncStatus: GroupSyncStatus = { type: 'count', count: group.photos.length },
-): TimelineDateGroup => ({ group, syncStatus });
+const makeTimelineGroup = (group: PhotoDateGroup): TimelineDateGroup => ({ group });
 
 describe('video duration formatter', () => {
   test('when the video is shorter than a minute, then formats seconds with a zero-padded two-digit field', () => {
@@ -428,11 +424,10 @@ describe('building flat photo timeline', () => {
     expect(boundaries).toHaveLength(0);
   });
 
-  test('when a group has a sync status, then the boundary carries that sync status', () => {
+  test('when a group starts a boundary, then the boundary carries that group', () => {
     const group = makeDateGroup({ id: 'g1', photos: [makePhotoItem({})] });
-    const syncStatus: GroupSyncStatus = { type: 'uploading', count: 3 };
-    const { boundaries } = buildFlatTimeline([{ group, syncStatus }]);
-    expect(boundaries[0].syncStatus).toEqual(syncStatus);
+    const { boundaries } = buildFlatTimeline([{ group }]);
+    expect(boundaries[0].group).toBe(group);
   });
 });
 
@@ -491,7 +486,7 @@ describe('finding the group that owns a given flat index', () => {
     startIndex,
     id,
     label: id,
-    syncStatus: { type: 'count', count: 1 },
+    group: makeDateGroup({ id }),
   });
 
   test('when boundaries is empty, then returns undefined', () => {

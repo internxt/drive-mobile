@@ -93,6 +93,8 @@ export const groupAssetsByDate = (
   }));
 };
 
+export type GroupSyncStatusInputs = Omit<Parameters<typeof getGroupSyncStatus>[0], 'group'>;
+
 export const getGroupSyncStatus = ({
   group,
   syncStatus,
@@ -318,7 +320,7 @@ export interface GroupBoundary {
   startIndex: number;
   id: string;
   label: string;
-  syncStatus: GroupSyncStatus;
+  group: PhotoDateGroup;
 }
 
 export interface FlatTimeline {
@@ -330,8 +332,8 @@ export const buildFlatTimeline = (groups: TimelineDateGroup[]): FlatTimeline => 
   const photos: TimelinePhotoItem[] = [];
   const boundaries: GroupBoundary[] = [];
 
-  for (const { group, syncStatus } of groups) {
-    boundaries.push({ startIndex: photos.length, id: group.id, label: group.label, syncStatus });
+  for (const { group } of groups) {
+    boundaries.push({ startIndex: photos.length, id: group.id, label: group.label, group });
     for (const photo of group.photos) {
       photos.push(photo);
     }
