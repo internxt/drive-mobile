@@ -220,6 +220,8 @@ const PhotosTimeline = forwardRef<PhotosTimelineHandle, PhotosTimelineProps>(
       isSelectMode: !!isSelectMode,
       photos,
       scrollY,
+      fadeRangeStart: PULL_TO_REFRESH_FADE_END,
+      fadeRangeEnd: HEADER_FADE_SCROLL_DISTANCE,
       flashListRef,
       headerHeight: HEADER_HEIGHT,
       numColumns: NUM_COLUMNS,
