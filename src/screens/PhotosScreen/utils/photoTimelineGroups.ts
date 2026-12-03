@@ -180,10 +180,13 @@ const getTimelineItemTimestamp = (item: TimelinePhotoItem): number =>
     : item.createdAt;
 
 const sortByRealTimeDesc = (photos: TimelinePhotoItem[]): TimelinePhotoItem[] =>
-  [...photos].sort((a, b) => {
-    const diff = getTimelineItemTimestamp(b) - getTimelineItemTimestamp(a);
-    return diff !== 0 ? diff : a.id.localeCompare(b.id);
-  });
+  photos
+    .map((photo) => ({ photo, timestamp: getTimelineItemTimestamp(photo) }))
+    .sort((a, b) => {
+      const diff = b.timestamp - a.timestamp;
+      return diff !== 0 ? diff : a.photo.id.localeCompare(b.photo.id);
+    })
+    .map(({ photo }) => photo);
 
 export const mergeCloudIntoGroups = (localGroups: PhotoDateGroup[], cloudItems: CloudPhotoItem[]): PhotoDateGroup[] => {
   if (cloudItems.length === 0) return localGroups;
@@ -217,7 +220,10 @@ export const mergeCloudIntoGroups = (localGroups: PhotoDateGroup[], cloudItems: 
     result.push({ id: key, label: getDateLabel(date, now), photos: sortByRealTimeDesc(photos) });
   }
 
-  return result.sort((a, b) => new Date(b.id).getTime() - new Date(a.id).getTime());
+  return result
+    .map((group) => ({ group, time: new Date(group.id).getTime() }))
+    .sort((a, b) => b.time - a.time)
+    .map(({ group }) => group);
 };
 
 /** Keeps the cloud items whose folder date falls on a local day after the day of `timestamp`. */
