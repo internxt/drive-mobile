@@ -145,7 +145,6 @@ jest.mock('src/services/photos/database/photosLocalDB', () => ({
     reset: jest.fn().mockResolvedValue(undefined),
     resetCloudAssets: jest.fn().mockResolvedValue(undefined),
     seedDayFoldersFromCloudAssets: jest.fn().mockResolvedValue(0),
-    countKnownFolders: jest.fn().mockResolvedValue({ months: 0, days: 0 }),
   },
 }));
 
@@ -232,7 +231,6 @@ describe('photos slice', () => {
     mockPhotoSyncManifestService.maybeUploadManifest.mockResolvedValue(undefined);
     mockPhotoSyncManifestService.restoreManifest.mockResolvedValue(null);
     mockPhotosLocalDB.seedDayFoldersFromCloudAssets.mockResolvedValue(0);
-    mockPhotosLocalDB.countKnownFolders.mockResolvedValue({ months: 0, days: 0 });
     mockCloudBrowser.listDeviceFolders.mockResolvedValue([]);
     mockCloudBrowser.syncAllHistory.mockResolvedValue(undefined);
     mockCloudBrowser.syncDeltaChanges.mockResolvedValue(undefined);

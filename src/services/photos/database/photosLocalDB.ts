@@ -669,13 +669,18 @@ class PhotosLocalDB {
     );
   }
 
-  async getCloudAssetRemoteIdsByDeviceAndMonth(deviceId: string, year: number, month: number): Promise<Set<string>> {
+  async getCloudAssetRemoteIdsByDeviceAndMonth(
+    deviceId: string,
+    year: number,
+    month: number,
+    cycleStartedAt: number,
+  ): Promise<Set<string>> {
     const startMs = new Date(year, month - 1, 1).getTime();
     const endMs = new Date(year, month, 1).getTime();
     const rows = await sqliteService.getAllAsync<{ remote_file_id: string }>(
       DB_NAME,
       cloudAssetTable.statements.getRemoteIdsByDeviceAndMonth,
-      [deviceId, startMs, endMs],
+      [deviceId, startMs, endMs, cycleStartedAt],
     );
     return new Set(rows.map((r) => r.remote_file_id));
   }
@@ -875,6 +880,8 @@ class PhotosLocalDB {
 
   async resetCloudAssets(): Promise<void> {
     await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.reset);
+    await sqliteService.executeSql(DB_NAME, photoMonthSyncTable.statements.reset);
+    await sqliteService.executeSql(DB_NAME, photoDayFolderTable.statements.reset);
   }
 
   /**
@@ -1091,8 +1098,10 @@ class PhotosLocalDB {
   }
 
   async deleteMonthSyncEntry(deviceId: string, year: number, month: number): Promise<void> {
-    await sqliteService.executeSql(DB_NAME, photoMonthSyncTable.statements.delete, [deviceId, year, month]);
-    await sqliteService.executeSql(DB_NAME, photoDayFolderTable.statements.deleteByMonth, [deviceId, year, month]);
+    await sqliteService.transaction(DB_NAME, async (tx) => {
+      await tx.executeSql(photoMonthSyncTable.statements.delete, [deviceId, year, month]);
+      await tx.executeSql(photoDayFolderTable.statements.deleteByMonth, [deviceId, year, month]);
+    });
   }
 
   /**
@@ -1122,18 +1131,6 @@ class PhotosLocalDB {
     if (dayFolderUuids.length === 0) return;
     const placeholders = this.buildInClausePlaceholders(dayFolderUuids);
     await sqliteService.executeSql(DB_NAME, photoDayFolderTable.statements.deleteByUuids(placeholders), dayFolderUuids);
-  }
-
-  async countKnownFolders(): Promise<{ months: number; days: number }> {
-    const monthRow = await sqliteService.getFirstAsync<{ total: number }>(
-      DB_NAME,
-      photoMonthSyncTable.statements.countAll,
-    );
-    const dayRow = await sqliteService.getFirstAsync<{ total: number }>(
-      DB_NAME,
-      photoDayFolderTable.statements.countAll,
-    );
-    return { months: monthRow?.total ?? 0, days: dayRow?.total ?? 0 };
   }
 
   /**
