@@ -28,7 +28,7 @@
   },
   "dependencies": {
     "@burstware/react-native-portal": "^1.0.2",
-    "@dr.pogodin/react-native-fs": "2.36.2",
+    "@dr.pogodin/react-native-fs": "2.39.2",
     "@expo/config-types": "^47.0.0",
     "@hookform/resolvers": "^2.9.1",
     "@internxt/lib": "1.5.1",
