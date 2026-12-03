@@ -33,8 +33,7 @@ const MIN_MONTH_NUMBER = 1;
 const MAX_MONTH_NUMBER = 12;
 const MS_PER_SECOND = 1000;
 
-const truncateToSecond = (timestampMs: number): number =>
-  Math.floor(timestampMs / MS_PER_SECOND) * MS_PER_SECOND;
+const truncateToSecond = (timestampMs: number): number => Math.floor(timestampMs / MS_PER_SECOND) * MS_PER_SECOND;
 
 // The SDK's Thumbnail type omits `createdAt`, need to add it
 type ThumbnailWithCreatedAt = Thumbnail & { createdAt?: string };
@@ -103,6 +102,8 @@ const UNCONFIRMED_DISCOVERED_AT = 0;
 export interface DeltaMonthReport {
   entries: CloudAssetEntry[];
   deletedIds: string[];
+  /** Remote ids that were marked deleted from the cloud and are back in this delta. */
+  restoredIds: string[];
   addedDayFolders: number;
   removedDayFolders: number;
   returnedFileCount: number;
@@ -207,6 +208,7 @@ const buildMonthReport = (params: {
   return {
     entries,
     deletedIds: deleted.map((file) => file.uuid),
+    restoredIds: [],
     deletedFiles: deleted.map((file) => ({
       remoteFileId: file.uuid,
       fileName: file.plainName,
@@ -818,7 +820,7 @@ class PhotoCloudBrowserService {
       if (options.isCancelled?.()) return;
       try {
         const report = await this.syncMonthChanges(month, month.deviceId === options.currentDeviceId);
-        if (report && (report.entries.length > 0 || report.deletedIds.length > 0)) {
+        if (report && (report.entries.length > 0 || report.deletedIds.length > 0 || report.restoredIds.length > 0)) {
           options.onMonthFetched?.();
         }
       } catch (error) {
@@ -868,7 +870,14 @@ class PhotoCloudBrowserService {
 
     const report = buildMonthReport({ structure, entries, files, deleted, knownAssets });
 
-    await this.applyDeltaChanges({ month, entries, receivedEntries: builtEntries, deleted, files, isCurrentDevice });
+    report.restoredIds = await this.applyDeltaChanges({
+      month,
+      entries,
+      receivedEntries: builtEntries,
+      deleted,
+      files,
+      isCurrentDevice,
+    });
     await this.localDB.upsertDayFolders(structure.addedFolders);
     this.logDeltaCycle(label, report, alive.length, deleted.length);
     return report;
@@ -1057,7 +1066,7 @@ class PhotoCloudBrowserService {
     deleted: DriveFileData[];
     files: DriveFileData[];
     isCurrentDevice: boolean;
-  }): Promise<void> {
+  }): Promise<string[]> {
     const { month, entries, receivedEntries, deleted, files, isCurrentDevice } = params;
     const { deviceId, year, month: monthNumber } = month;
 
@@ -1071,11 +1080,13 @@ class PhotoCloudBrowserService {
       await this.localDB.deleteCloudAsset(file.uuid);
     }
 
+    let restoredIds: string[] = [];
     if (isCurrentDevice && receivedEntries.length > 0) {
       const cloudDeletedIds = await this.localDB.getCloudDeletedRemoteIdsByCreationMonth(year, monthNumber);
       const reappeared = receivedEntries.map((entry) => entry.remoteFileId).filter((id) => cloudDeletedIds.has(id));
       if (reappeared.length > 0) {
         await this.localDB.revertCloudDeleted(reappeared);
+        restoredIds = reappeared;
         logger.info(`[CloudDelta] ${formatMonthLabel(month)} — ${reappeared.length} photo(s) back from deleted`);
       }
     }
@@ -1089,6 +1100,8 @@ class PhotoCloudBrowserService {
     if (newestUpdatedAt > 0) {
       await this.localDB.setMonthLastServerUpdatedAt(deviceId, year, monthNumber, newestUpdatedAt);
     }
+
+    return restoredIds;
   }
 
   /** Logs what the delta did for one month, plus the first few discrepancies behind its counters. */

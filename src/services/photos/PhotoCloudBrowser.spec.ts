@@ -2333,6 +2333,17 @@ describe('PhotoCloudBrowser delta writes', () => {
       expect(mockPhotosLocalDB.revertCloudDeleted).toHaveBeenCalledWith(['file-1']);
     });
 
+    test('when a photo that was marked as deleted comes back identical to its stored row, then the screen is notified to refresh', async () => {
+      const entry = await captureStoredEntry();
+      mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([{ ...entry, discoveredAt: 5 }]);
+      mockPhotosLocalDB.getCloudDeletedRemoteIdsByCreationMonth.mockResolvedValue(new Set(['file-1']));
+
+      const { notificationCount } = await runDeltaCycle();
+
+      expect(mockPhotosLocalDB.revertCloudDeleted).toHaveBeenCalledWith(['file-1']);
+      expect(notificationCount).toBe(1);
+    });
+
     test('when a cycle brings a photo without the thumbnail the stored one has, then nothing is written', async () => {
       const entry = await captureStoredEntry();
       mockFolderService.getFolderDeltaChanges.mockReset();
