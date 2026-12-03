@@ -1,4 +1,33 @@
+import type { CloudAssetEntry } from '../photosLocalDB';
+
 const TABLE_NAME = 'cloud_asset';
+
+const COLUMNS_KEPT_WHEN_INCOMING_IS_EMPTY = {
+  fileId: 'file_id',
+  thumbnailBucketId: 'thumbnail_bucket_id',
+  thumbnailBucketFile: 'thumbnail_bucket_file',
+  thumbnailType: 'thumbnail_type',
+  plainName: 'plain_name',
+  extension: 'extension',
+  bucket: 'bucket',
+  folderUuid: 'folder_uuid',
+  creationTimeApi: 'creation_time_api',
+  modificationTime: 'modification_time',
+  updatedAt: 'updated_at',
+  status: 'status',
+  encryptVersion: 'encrypt_version',
+  burstRole: 'burst_role',
+  burstGroupId: 'burst_group_id',
+} as const satisfies Partial<Record<keyof CloudAssetEntry, string>>;
+
+const KEYS_KEPT_WHEN_INCOMING_IS_EMPTY = Object.keys(
+  COLUMNS_KEPT_WHEN_INCOMING_IS_EMPTY,
+) as (keyof typeof COLUMNS_KEPT_WHEN_INCOMING_IS_EMPTY)[];
+
+const keepStoredWhenIncomingIsEmpty = (key: keyof typeof COLUMNS_KEPT_WHEN_INCOMING_IS_EMPTY) => {
+  const column = COLUMNS_KEPT_WHEN_INCOMING_IS_EMPTY[key];
+  return `${column} = COALESCE(excluded.${column}, ${TABLE_NAME}.${column})`;
+};
 
 const COLUMNS = `
   remote_file_id, device_id, folder_date, file_name, file_size, file_id,
@@ -56,32 +85,32 @@ const statements = {
       folder_date            = excluded.folder_date,
       file_name              = excluded.file_name,
       file_size              = excluded.file_size,
-      file_id                = COALESCE(excluded.file_id, ${TABLE_NAME}.file_id),
+      ${keepStoredWhenIncomingIsEmpty('fileId')},
       thumbnail_path         = CASE
         WHEN excluded.thumbnail_bucket_file IS NOT NULL
          AND ${TABLE_NAME}.thumbnail_bucket_file IS NOT excluded.thumbnail_bucket_file
         THEN NULL
         ELSE COALESCE(${TABLE_NAME}.thumbnail_path, excluded.thumbnail_path)
       END,
-      thumbnail_bucket_id    = COALESCE(excluded.thumbnail_bucket_id, ${TABLE_NAME}.thumbnail_bucket_id),
-      thumbnail_bucket_file  = COALESCE(excluded.thumbnail_bucket_file, ${TABLE_NAME}.thumbnail_bucket_file),
-      thumbnail_type         = COALESCE(excluded.thumbnail_type, ${TABLE_NAME}.thumbnail_type),
+      ${keepStoredWhenIncomingIsEmpty('thumbnailBucketId')},
+      ${keepStoredWhenIncomingIsEmpty('thumbnailBucketFile')},
+      ${keepStoredWhenIncomingIsEmpty('thumbnailType')},
       -- 0 = unconfirmed by a real listing; never regress an already-confirmed row back to it.
       discovered_at          = CASE WHEN excluded.discovered_at = 0 THEN ${TABLE_NAME}.discovered_at ELSE excluded.discovered_at END,
-      plain_name             = COALESCE(excluded.plain_name, ${TABLE_NAME}.plain_name),
-      extension              = COALESCE(excluded.extension, ${TABLE_NAME}.extension),
-      bucket                 = COALESCE(excluded.bucket, ${TABLE_NAME}.bucket),
-      folder_uuid            = COALESCE(excluded.folder_uuid, ${TABLE_NAME}.folder_uuid),
-      creation_time_api      = COALESCE(excluded.creation_time_api, ${TABLE_NAME}.creation_time_api),
-      modification_time      = COALESCE(excluded.modification_time, ${TABLE_NAME}.modification_time),
-      updated_at             = COALESCE(excluded.updated_at, ${TABLE_NAME}.updated_at),
-      status                 = COALESCE(excluded.status, ${TABLE_NAME}.status),
-      encrypt_version        = COALESCE(excluded.encrypt_version, ${TABLE_NAME}.encrypt_version),
+      ${keepStoredWhenIncomingIsEmpty('plainName')},
+      ${keepStoredWhenIncomingIsEmpty('extension')},
+      ${keepStoredWhenIncomingIsEmpty('bucket')},
+      ${keepStoredWhenIncomingIsEmpty('folderUuid')},
+      ${keepStoredWhenIncomingIsEmpty('creationTimeApi')},
+      ${keepStoredWhenIncomingIsEmpty('modificationTime')},
+      ${keepStoredWhenIncomingIsEmpty('updatedAt')},
+      ${keepStoredWhenIncomingIsEmpty('status')},
+      ${keepStoredWhenIncomingIsEmpty('encryptVersion')},
       is_live_photo          = excluded.is_live_photo,
       live_photo_role        = excluded.live_photo_role,
       paired_remote_file_id  = excluded.paired_remote_file_id,
-      burst_role             = COALESCE(excluded.burst_role, ${TABLE_NAME}.burst_role),
-      burst_group_id         = COALESCE(excluded.burst_group_id, ${TABLE_NAME}.burst_group_id),
+      ${keepStoredWhenIncomingIsEmpty('burstRole')},
+      ${keepStoredWhenIncomingIsEmpty('burstGroupId')},
       uploaded_at            = excluded.uploaded_at,
       is_favorite            = excluded.is_favorite;
   `,
@@ -167,11 +196,12 @@ const statements = {
   getDistinctDeviceIds: `SELECT DISTINCT device_id FROM ${TABLE_NAME};`,
   reset: `DELETE FROM ${TABLE_NAME};`,
 
-  // discovered_at != 0 excludes rows written directly (not yet confirmed by a real Drive
-  // listing) from cloud-deletion reconciliation, so a stale snapshot can't mark them deleted.
+  // Includes rows confirmed by a real Drive listing (discovered_at != 0) and rows written directly
+  // (discovered_at = 0) whose uploaded_at is before the given cut-off.
   getRemoteIdsByDeviceAndMonth: `
     SELECT remote_file_id FROM ${TABLE_NAME}
-    WHERE device_id = ? AND folder_date >= ? AND folder_date < ? AND discovered_at != 0;
+    WHERE device_id = ? AND folder_date >= ? AND folder_date < ?
+      AND (discovered_at != 0 OR uploaded_at < ?);
   `,
 
   getMonthsByDevice: `
@@ -183,4 +213,4 @@ const statements = {
   `,
 };
 
-export default { TABLE_NAME, statements };
+export default { TABLE_NAME, statements, KEYS_KEPT_WHEN_INCOMING_IS_EMPTY };

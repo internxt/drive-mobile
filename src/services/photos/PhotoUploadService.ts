@@ -403,6 +403,7 @@ const uploadPairedVideo = async (params: {
  * @param params.signal - Aborts the upload when triggered.
  * @returns UUID of the replaced or newly created Drive entry, plus the content/thumbnail refs
  *   this call generated. `thumbnail` is null when there is no `thumbnailSource`.
+ *   `folderUuid` is set only when a new entry was created.
  */
 const replaceRemoteFile = async (params: {
   localFilePath: string;
@@ -423,7 +424,7 @@ const replaceRemoteFile = async (params: {
   contentFileId: string;
   bucketId: string;
   thumbnail: UploadedThumbnailRef | null;
-  folderUuid: string;
+  folderUuid?: string;
 }> => {
   const {
     localFilePath,
@@ -459,6 +460,7 @@ const replaceRemoteFile = async (params: {
   }
 
   let photoUuid = existingRemoteFileId;
+  let createdFolderUuid: string | undefined;
   let thumbnail: UploadedThumbnailRef | null;
   try {
     await uploadService.replaceFileEntry(existingRemoteFileId, { fileId, size: fileSize });
@@ -487,9 +489,10 @@ const replaceRemoteFile = async (params: {
       ? await uploadThumbnailForAsset(thumbnailSource, fileExtension, recreatedFileUuid, credentials)
       : null;
     photoUuid = recreatedFileUuid;
+    createdFolderUuid = folderUuid;
   }
 
-  return { photoUuid, contentFileId: fileId, bucketId, thumbnail, folderUuid };
+  return { photoUuid, contentFileId: fileId, bucketId, thumbnail, folderUuid: createdFolderUuid };
 };
 
 export interface PairedVideoUploadParams {
@@ -772,7 +775,13 @@ export const PhotoUploadService = {
             bridgePass,
           };
 
-          const { photoUuid, contentFileId, bucketId, thumbnail } = await replaceRemoteFile({
+          const {
+            photoUuid,
+            contentFileId,
+            bucketId,
+            thumbnail,
+            folderUuid: createdFolderUuid,
+          } = await replaceRemoteFile({
             localFilePath: photoLocalPath,
             thumbnailSource: asset.uri,
             existingRemoteFileId,
@@ -806,7 +815,7 @@ export const PhotoUploadService = {
             thumbnail: thumbnail ?? undefined,
             contentFileId,
             bucketId,
-            folderUuid,
+            folderUuid: createdFolderUuid,
           };
         } finally {
           await cleanupTempFile(photoLocalPath);
@@ -829,7 +838,13 @@ export const PhotoUploadService = {
     const credentials: UploadCredentials = { bucketId: photosBucket, encryptionKey, bridgeUser, bridgePass };
 
     try {
-      const { photoUuid, contentFileId, bucketId, thumbnail } = await replaceRemoteFile({
+      const {
+        photoUuid,
+        contentFileId,
+        bucketId,
+        thumbnail,
+        folderUuid: createdFolderUuid,
+      } = await replaceRemoteFile({
         localFilePath,
         thumbnailSource: thumbnailUri ?? localFilePath,
         existingRemoteFileId,
@@ -863,7 +878,7 @@ export const PhotoUploadService = {
         thumbnail: thumbnail ?? undefined,
         contentFileId,
         bucketId,
-        folderUuid,
+        folderUuid: createdFolderUuid,
       };
     } finally {
       await cleanupTempFile(tempPath);

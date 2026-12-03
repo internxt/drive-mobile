@@ -358,9 +358,6 @@ export const runFullCloudHistorySyncThunk = createAsyncThunk<void, { force?: boo
       });
       logger.info('[CloudHistorySync] Full history sync complete');
 
-      const known = await photosLocalDB.countKnownFolders();
-      logger.info(`[CloudDelta] Known folders — ${known.months} month(s), ${known.days} day folder(s)`);
-
       await photoCloudBrowser.syncDeltaChanges({
         isCancelled: () => !getState().photos.enabled,
         currentDeviceId: getState().photos.deviceId ?? undefined,

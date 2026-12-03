@@ -7,6 +7,7 @@ import storageService from '@internxt-mobile/services/StorageService';
 import { copyAsync } from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import { CloudPhotoItem, PhotoItem } from 'src/screens/PhotosScreen/types';
+import { FileMeta } from 'src/types/drive/file';
 import { CloudAssetEntry, photosLocalDB } from './database/photosLocalDB';
 import { LIVE_PHOTO_VIDEO_TYPE } from './livePhoto.constants';
 import { photoMediaLibraryService } from './PhotoMediaLibraryService';
@@ -162,21 +163,100 @@ const getCopyOfContent = async (
 };
 
 /**
+ * Saves in `cloud_asset` the paired video of a Live Photo that has no row yet, with the details Drive has now, and
+ * returns it. It returns null when the photo has no row, Drive can't be asked, or the video is not in Drive with content.
+ */
+const savePairedVideoAsset = async (
+  pairedVideoRemoteFileId: string,
+  photoRemoteFileId: string,
+): Promise<CloudAssetEntry | null> => {
+  const photoAsset = await photosLocalDB.getCloudAssetById(photoRemoteFileId);
+  if (!photoAsset) {
+    logger.warn(
+      `[PhotoAssetFetchService] No cloud_asset row for photo ${photoRemoteFileId}, cannot save its paired video ${pairedVideoRemoteFileId}`,
+    );
+    return null;
+  }
+  let fileMeta: FileMeta;
+  try {
+    fileMeta = await storageService.getFileMetadata(pairedVideoRemoteFileId);
+  } catch (error) {
+    logger.warn(`[PhotoAssetFetchService] Could not get the metadata of ${pairedVideoRemoteFileId}: ${error}`);
+    return null;
+  }
+  if (!fileMeta.fileId) {
+    logger.warn(`[PhotoAssetFetchService] Paired video ${pairedVideoRemoteFileId} has no fileId in Drive`);
+    return null;
+  }
+  if (fileMeta.status !== 'EXISTS') {
+    logger.warn(
+      `[PhotoAssetFetchService] Paired video ${pairedVideoRemoteFileId} is not available in Drive (status ${fileMeta.status})`,
+    );
+    return null;
+  }
+  const type = fileMeta.type ?? '';
+  const entry: CloudAssetEntry = {
+    remoteFileId: fileMeta.uuid,
+    deviceId: photoAsset.deviceId,
+    folderDate: photoAsset.folderDate,
+    fileName: type ? `${fileMeta.plainName}.${type}` : fileMeta.plainName,
+    fileSize: fileMeta.size ? Number(fileMeta.size) : null,
+    fileId: fileMeta.fileId,
+    thumbnailPath: null,
+    thumbnailBucketId: null,
+    thumbnailBucketFile: null,
+    thumbnailType: null,
+    discoveredAt: 0,
+    plainName: fileMeta.plainName,
+    extension: type || null,
+    bucket: fileMeta.bucket ?? null,
+    folderUuid: fileMeta.folderUuid ?? null,
+    creationTimeApi: fileMeta.creationTime ? new Date(fileMeta.creationTime).getTime() : null,
+    modificationTime: fileMeta.modificationTime ? new Date(fileMeta.modificationTime).getTime() : null,
+    updatedAt: fileMeta.updatedAt ? new Date(fileMeta.updatedAt).getTime() : null,
+    status: fileMeta.status ?? null,
+    isLivePhoto: false,
+    livePhotoRole: 'paired_video',
+    pairedRemoteFileId: photoRemoteFileId,
+    burstRole: null,
+    burstGroupId: null,
+    uploadedAt: new Date(fileMeta.createdAt).getTime(),
+    isFavorite: false,
+  };
+  try {
+    await photosLocalDB.upsertCloudAsset(entry);
+  } catch (error) {
+    logger.error(
+      `[PhotoAssetFetchService] Could not save the paired video ${pairedVideoRemoteFileId} in cloud_asset: ${error}`,
+    );
+  }
+  return entry;
+};
+
+/**
  * Returns a local copy of a remote file with the content Drive has now, and saves that content in `cloud_asset` when
  * it changed. Without an answer from Drive, it returns any cached copy, or downloads the content saved in `cloud_asset`.
+ * When `cloud_asset` has no row for the file, `saveMissingAsset` provides it and its content is used as current
+ * without asking Drive again.
  */
 const getCurrentCopy = async (
   remoteFileId: string,
   getExtension: (asset: CloudAssetEntry) => string,
   signal: AbortSignal,
+  saveMissingAsset?: () => Promise<CloudAssetEntry | null>,
 ): Promise<string | null> => {
-  const asset = await photosLocalDB.getCloudAssetById(remoteFileId);
+  const storedAsset = await photosLocalDB.getCloudAssetById(remoteFileId);
+  const savedAsset = storedAsset ? null : ((await saveMissingAsset?.()) ?? null);
+  const asset = storedAsset ?? savedAsset;
   const savedContent = getSavedContent(asset);
   if (!asset || !savedContent) {
     logger.warn(`[PhotoAssetFetchService] No fileId/bucket for ${remoteFileId}`);
     return null;
   }
   const extension = getExtension(asset);
+  if (savedAsset) {
+    return getCopyOfContent(remoteFileId, savedContent, extension, signal);
+  }
   const currentContent = await fetchCurrentContent(remoteFileId);
 
   if (!currentContent) {
@@ -231,9 +311,15 @@ export const PhotoAssetFetchService = {
       return null;
     }
 
+    const pairedVideoRemoteFileId = item.pairedVideoRemoteFileId;
     const [photoPath, videoPath] = await Promise.all([
       getCurrentCopy(item.id, () => extFromFileName(item.fileName), signal),
-      getCurrentCopy(item.pairedVideoRemoteFileId, (asset) => asset.extension ?? LIVE_PHOTO_VIDEO_TYPE, signal),
+      getCurrentCopy(
+        pairedVideoRemoteFileId,
+        (asset) => asset.extension ?? LIVE_PHOTO_VIDEO_TYPE,
+        signal,
+        () => savePairedVideoAsset(pairedVideoRemoteFileId, item.id),
+      ),
     ]);
 
     if (!photoPath || !videoPath || signal.aborted) {
