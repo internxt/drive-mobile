@@ -397,6 +397,21 @@ describe('PhotoUploadService.replace', () => {
     expect(mockCreateThumbnailEntry).toHaveBeenCalledWith(expect.objectContaining({ fileUuid: 'new-drive-uuid' }));
   });
 
+  test('when an existing entry is replaced in place, then no day folder is reported so the stored one is kept', async () => {
+    const result = await PhotoUploadService.replace(makeAsset(), 'existing-remote-id', DEVICE_ID, PHOTOS_BUCKET);
+
+    expect(result.folderUuid).toBeUndefined();
+  });
+
+  test('when the server rejects the replace with a 400 and a new entry is created, then the day folder it was created in is reported', async () => {
+    mockReplaceFileEntry.mockRejectedValue(new AppError('file can not be replaced', 400));
+    mockCreateFileEntry.mockResolvedValue({ uuid: 'new-drive-uuid' });
+
+    const result = await PhotoUploadService.replace(makeAsset(), 'deleted-remote-id', DEVICE_ID, PHOTOS_BUCKET);
+
+    expect(result.folderUuid).toBe('folder-uuid');
+  });
+
   test('when the server rejects the replace with a non-400 error, then the error is propagated without creating a new entry', async () => {
     mockReplaceFileEntry.mockRejectedValue(new AppError('internal server error', 500));
 

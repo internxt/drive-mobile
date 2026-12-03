@@ -91,7 +91,6 @@ const statements = {
 
   delete: `DELETE FROM ${TABLE_NAME} WHERE device_id = ? AND year = ? AND month = ?;`,
   deleteByDevice: `DELETE FROM ${TABLE_NAME} WHERE device_id = ?;`,
-  countAll: `SELECT COUNT(*) AS total FROM ${TABLE_NAME};`,
   reset: `DELETE FROM ${TABLE_NAME};`,
 };
 

@@ -8,6 +8,7 @@ import { buildBurstBaseSet, linkBurst } from './burst/BurstCloudLinker';
 import { isBurstMemberPlainName } from './burst/burst.constants';
 import {
   AssetSyncEntry,
+  AssetSyncStatus,
   BurstRole,
   CloudAssetEntry,
   LivePhotoRole,
@@ -16,6 +17,7 @@ import {
   PhotoMonthSyncEntry,
   photosLocalDB,
 } from './database/photosLocalDB';
+import cloudAssetTable from './database/tables/cloud_asset';
 import {
   getPairedVideoPlainNameFromPhoto,
   getPhotoPlainNameFromPairedVideo,
@@ -26,8 +28,12 @@ import { photosDeviceService } from './photosDeviceService';
 const HOUR_MS = 60 * 60 * 1000;
 const CACHE_TTL_MS = 24 * HOUR_MS;
 const PAGE_SIZE = 50;
+const REMOVED_FROM_DRIVE_STATUSES: AssetSyncStatus[] = ['deleted', 'cloud_deleted'];
 const MIN_MONTH_NUMBER = 1;
 const MAX_MONTH_NUMBER = 12;
+const MS_PER_SECOND = 1000;
+
+const truncateToSecond = (timestampMs: number): number => Math.floor(timestampMs / MS_PER_SECOND) * MS_PER_SECOND;
 
 // The SDK's Thumbnail type omits `createdAt`, need to add it
 type ThumbnailWithCreatedAt = Thumbnail & { createdAt?: string };
@@ -90,11 +96,14 @@ const OLDER_MONTH_DELTA_TTL_MS = 30 * 60 * 1000;
  */
 const DELTA_COVERAGE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_LOGGED_FILES = 10;
+const UNCONFIRMED_DISCOVERED_AT = 0;
 
 /** What a delta pass applied to one month. */
 export interface DeltaMonthReport {
   entries: CloudAssetEntry[];
   deletedIds: string[];
+  /** Remote ids that were marked deleted from the cloud and are back in this delta. */
+  restoredIds: string[];
   addedDayFolders: number;
   removedDayFolders: number;
   returnedFileCount: number;
@@ -199,6 +208,7 @@ const buildMonthReport = (params: {
   return {
     entries,
     deletedIds: deleted.map((file) => file.uuid),
+    restoredIds: [],
     deletedFiles: deleted.map((file) => ({
       remoteFileId: file.uuid,
       fileName: file.plainName,
@@ -210,6 +220,36 @@ const buildMonthReport = (params: {
     returnedFileCount: files.length,
     deletedByStatus,
   };
+};
+
+const KEYS_KEPT_WHEN_INCOMING_IS_EMPTY = new Set<keyof CloudAssetEntry>(
+  cloudAssetTable.KEYS_KEPT_WHEN_INCOMING_IS_EMPTY,
+);
+
+const hasSameStoredContent = (entry: CloudAssetEntry, storedAsset: CloudAssetEntry): boolean => {
+  const comparedKeys = (Object.keys(entry) as (keyof CloudAssetEntry)[]).filter(
+    (key) => key !== 'discoveredAt' && key !== 'thumbnailPath',
+  );
+  return comparedKeys.every((key) => {
+    const incomingValue = entry[key] ?? null;
+    if (incomingValue === null && KEYS_KEPT_WHEN_INCOMING_IS_EMPTY.has(key)) {
+      return true;
+    }
+    return incomingValue === (storedAsset[key] ?? null);
+  });
+};
+
+/** Drops the entries identical to their stored row, keeping every one whose stored row is still provisional. */
+const selectEntriesToWrite = (entries: CloudAssetEntry[], knownAssets: CloudAssetEntry[]): CloudAssetEntry[] => {
+  const knownAssetById = new Map(knownAssets.map((asset) => [asset.remoteFileId, asset]));
+  return entries.filter((entry) => {
+    const storedAsset = knownAssetById.get(entry.remoteFileId);
+    return (
+      !storedAsset ||
+      storedAsset.discoveredAt === UNCONFIRMED_DISCOVERED_AT ||
+      !hasSameStoredContent(entry, storedAsset)
+    );
+  });
 };
 
 const monthKey = (year: number, month: number): string => `${year}-${month}`;
@@ -537,7 +577,8 @@ class PhotoCloudBrowserService {
         logger.info(
           `[CloudBrowser] deleteAssetSyncPreservingCloudVisibility — assetId=${deletedAssetSyncEntry.assetId}, remoteFileId=${deletedAssetSyncEntry.remoteFileId}, hasExistingCloudRow=${!!existingCloudAsset}`,
         );
-        if (!existingCloudAsset) {
+        const isRemovedFromDrive = REMOVED_FROM_DRIVE_STATUSES.includes(deletedAssetSyncEntry.status);
+        if (!existingCloudAsset && !isRemovedFromDrive) {
           await this.localDB.upsertCloudAsset(this.buildCloudAssetEntry(deletedAssetSyncEntry, deviceId));
           logger.info(
             `[CloudBrowser] Synthesized cloud entry before local delete — remoteFileId=${deletedAssetSyncEntry.remoteFileId}, fileName=${deletedAssetSyncEntry.fileName ?? 'unknown'}`,
@@ -648,7 +689,7 @@ class PhotoCloudBrowserService {
       onMonthFetched,
       force,
       currentDeviceId,
-      cycleStartedAt: Date.now(),
+      cycleStartedAt: truncateToSecond(Date.now()),
     });
   }
 
@@ -662,7 +703,7 @@ class PhotoCloudBrowserService {
     logger.info(
       `[CloudBrowser] syncAllHistory — currentDeviceId=${currentDeviceId ?? 'none'}, force=${force ?? false}`,
     );
-    const cycleStartedAt = Date.now();
+    const cycleStartedAt = truncateToSecond(Date.now());
     const devices = await this.listDeviceFolders();
     if (devices.length === 0) {
       logger.info('[CloudBrowser] No device folders found — skipping sync');
@@ -779,7 +820,7 @@ class PhotoCloudBrowserService {
       if (options.isCancelled?.()) return;
       try {
         const report = await this.syncMonthChanges(month, month.deviceId === options.currentDeviceId);
-        if (report && (report.entries.length > 0 || report.deletedIds.length > 0)) {
+        if (report && (report.entries.length > 0 || report.deletedIds.length > 0 || report.restoredIds.length > 0)) {
           options.onMonthFetched?.();
         }
       } catch (error) {
@@ -805,23 +846,39 @@ class PhotoCloudBrowserService {
       return null;
     }
 
+    await this.removeVanishedDayFolders(structure.removedFolders);
+
     const dayFolderUuids = structure.dayFolders.map((folder) => folder.dayFolderUuid);
     if (dayFolderUuids.length === 0) {
       logger.info(`[CloudDelta] ${label} — month has no day folders`);
       return null;
     }
 
-    const files = await this.fetchDeltaFiles(dayFolderUuids, month.lastServerUpdatedAt);
+    const addedFolderUuids = new Set(structure.addedFolders.map((folder) => folder.dayFolderUuid));
+    const files = await this.fetchDeltaFiles({
+      knownDayFolderUuids: dayFolderUuids.filter((uuid) => !addedFolderUuids.has(uuid)),
+      addedDayFolderUuids: dayFolderUuids.filter((uuid) => addedFolderUuids.has(uuid)),
+      lastServerUpdatedAt: month.lastServerUpdatedAt,
+    });
     const deleted = files.filter((file) => isDeletedStatus(file.status));
     const alive = files.filter((file) => !isDeletedStatus(file.status));
 
     const knownAssets = await this.localDB.getCloudAssetsByFolderUuids(dayFolderUuids);
     const deletedIds = new Set(deleted.map((file) => file.uuid));
-    const entries = this.buildDeltaEntries({ alive, knownAssets, deletedIds, structure, label });
+    const builtEntries = this.buildDeltaEntries({ alive, knownAssets, deletedIds, structure, label });
+    const entries = selectEntriesToWrite(builtEntries, knownAssets);
 
     const report = buildMonthReport({ structure, entries, files, deleted, knownAssets });
 
-    await this.applyDeltaChanges({ month, entries, deleted, files, isCurrentDevice });
+    report.restoredIds = await this.applyDeltaChanges({
+      month,
+      entries,
+      receivedEntries: builtEntries,
+      deleted,
+      files,
+      isCurrentDevice,
+    });
+    await this.localDB.upsertDayFolders(structure.addedFolders);
     this.logDeltaCycle(label, report, alive.length, deleted.length);
     return report;
   }
@@ -834,6 +891,8 @@ class PhotoCloudBrowserService {
    * @returns The month's day folders plus what changed, or null if the month folder is gone.
    */
   private async refreshMonthStructure(month: PhotoMonthSyncEntry): Promise<MonthStructureRefresh | null> {
+    const knownFolders = await this.localDB.getDayFoldersByMonth(month.deviceId, month.year, month.month);
+
     let cloudFolders: FetchPaginatedFolder[];
     try {
       cloudFolders = await this.listAllFolders(month.monthFolderUuid);
@@ -843,26 +902,61 @@ class PhotoCloudBrowserService {
     }
 
     const dayFolders = cloudFolders.map((folder) => toDayFolderEntry(folder, month));
-    const knownFolders = await this.localDB.getDayFoldersByMonth(month.deviceId, month.year, month.month);
     const knownUuids = new Set(knownFolders.map((folder) => folder.dayFolderUuid));
     const cloudUuids = new Set(dayFolders.map((folder) => folder.dayFolderUuid));
 
     const addedFolders = dayFolders.filter((folder) => !knownUuids.has(folder.dayFolderUuid));
     const removedFolders = knownFolders.filter((folder) => !cloudUuids.has(folder.dayFolderUuid));
 
-    await this.localDB.upsertDayFolders(addedFolders);
-    await this.localDB.deleteDayFolders(removedFolders.map((folder) => folder.dayFolderUuid));
-
     return { dayFolders, addedFolders, removedFolders };
   }
 
-  /** Follows the delta endpoint's cursor pagination for every batch of day folders it accepts at once. */
-  private async fetchDeltaFiles(
-    dayFolderUuids: string[],
-    lastServerUpdatedAt: number | null,
-  ): Promise<DriveFileData[]> {
+  /**
+   * Marks the confirmed photos of day folders that no longer exist in Drive as deleted, then drops
+   * the folder records. Provisional rows (`discoveredAt` 0) are left for the upload that created them.
+   */
+  private async removeVanishedDayFolders(removedFolders: PhotoDayFolderEntry[]): Promise<void> {
+    if (removedFolders.length === 0) {
+      return;
+    }
+
+    const removedFolderUuids = removedFolders.map((folder) => folder.dayFolderUuid);
+    const storedAssets = await this.localDB.getCloudAssetsByFolderUuids(removedFolderUuids);
+    const confirmedIds = new Set(
+      storedAssets
+        .filter((asset) => asset.discoveredAt !== UNCONFIRMED_DISCOVERED_AT)
+        .map((asset) => asset.remoteFileId),
+    );
+
+    const removedCount = await this.markMissingAsCloudDeleted({ knownIds: confirmedIds, foundIds: new Set() });
+    await this.localDB.deleteDayFolders(removedFolderUuids);
+
+    if (removedCount > 0) {
+      this.notifyCloudIndexUpdated();
+    }
+  }
+
+  /**
+   * Follows the delta endpoint's cursor pagination for every batch of day folders it accepts at once.
+   * Known folders are asked from just before the last sync; added ones from the beginning.
+   */
+  private async fetchDeltaFiles(params: {
+    knownDayFolderUuids: string[];
+    addedDayFolderUuids: string[];
+    lastServerUpdatedAt: number | null;
+  }): Promise<DriveFileData[]> {
+    const { knownDayFolderUuids, addedDayFolderUuids, lastServerUpdatedAt } = params;
     const since = Math.max(0, (lastServerUpdatedAt ?? 0) - DELTA_OVERLAP_MS);
-    const updatedAt = new Date(since).toISOString();
+
+    const knownFiles = await this.fetchDeltaFilesSince(knownDayFolderUuids, new Date(since).toISOString());
+    const addedFiles = await this.fetchDeltaFilesSince(addedDayFolderUuids, undefined);
+    return [...knownFiles, ...addedFiles];
+  }
+
+  private async fetchDeltaFilesSince(
+    dayFolderUuids: string[],
+    updatedAt: string | undefined,
+  ): Promise<DriveFileData[]> {
     const files: DriveFileData[] = [];
 
     for (let i = 0; i < dayFolderUuids.length; i += FOLDER_DELTA_MAX_FOLDER_UUIDS) {
@@ -879,8 +973,8 @@ class PhotoCloudBrowserService {
   }
 
   /**
-   * Builds the cloud asset entries the delta would write, pairing Live Photos and bursts against
-   * the union of what the local index already holds for these day folders and what just arrived.
+   * Builds the cloud asset entries the delta would write, pairing Live Photos and bursts within
+   * each day folder, against the union of what the local index already holds for it and what just arrived.
    *
    * @param params.alive - Files from the delta that are not trashed or deleted.
    * @param params.knownAssets - Assets already stored for the same day folders.
@@ -899,20 +993,16 @@ class PhotoCloudBrowserService {
     const { alive, knownAssets, deletedIds, structure, label } = params;
 
     const survivingAssets = knownAssets.filter((asset) => !deletedIds.has(asset.remoteFileId));
-    const knownNames = survivingAssets.map((asset) => asset.plainName ?? null);
-
-    const plainNameIndex = new Map<string, string>();
+    const survivingAssetsByFolderUuid = new Map<string, CloudAssetEntry[]>();
     for (const asset of survivingAssets) {
-      if (asset.plainName) plainNameIndex.set(asset.plainName.toLowerCase(), asset.remoteFileId);
+      const folderUuid = asset.folderUuid ?? '';
+      const assetsInFolder = survivingAssetsByFolderUuid.get(folderUuid);
+      if (assetsInFolder) {
+        assetsInFolder.push(asset);
+      } else {
+        survivingAssetsByFolderUuid.set(folderUuid, [asset]);
+      }
     }
-    for (const [plainName, uuid] of this.buildPlainNameIndex(alive)) {
-      plainNameIndex.set(plainName, uuid);
-    }
-
-    const burstBaseSet = buildBurstBaseSet([
-      ...knownNames,
-      ...alive.map((file) => file.plainName),
-    ]);
 
     const dayFolderByUuid = new Map(structure.dayFolders.map((folder) => [folder.dayFolderUuid, folder]));
     const now = Date.now();
@@ -926,6 +1016,21 @@ class PhotoCloudBrowserService {
       }
       const folderDate = new Date(dayFolder.year, dayFolder.month - 1, dayFolder.day).getTime();
       warnOnCreationTimeDayMismatch(filesInFolder, dayFolder, label);
+
+      const storedAssetsInFolder = survivingAssetsByFolderUuid.get(folderUuid) ?? [];
+      const plainNameIndex = new Map<string, string>();
+      for (const asset of storedAssetsInFolder) {
+        if (asset.plainName) {
+          plainNameIndex.set(asset.plainName.toLowerCase(), asset.remoteFileId);
+        }
+      }
+      for (const [plainName, uuid] of this.buildPlainNameIndex(filesInFolder)) {
+        plainNameIndex.set(plainName, uuid);
+      }
+      const burstBaseSet = buildBurstBaseSet([
+        ...storedAssetsInFolder.map((asset) => asset.plainName),
+        ...filesInFolder.map((file) => file.plainName),
+      ]);
 
       entries.push(
         ...this.buildCloudAssetEntries({
@@ -948,6 +1053,7 @@ class PhotoCloudBrowserService {
    *
    * @param params.month - Month the changes belong to.
    * @param params.entries - Entries to store.
+   * @param params.receivedEntries - Every live photo the delta returned, including the ones identical to the stored row.
    * @param params.deleted - Files the delta reported as trashed or deleted.
    * @param params.files - Every file the delta returned, used for the new high-water mark.
    * @param params.isCurrentDevice - Whether the month belongs to this device, which is the only
@@ -956,11 +1062,12 @@ class PhotoCloudBrowserService {
   private async applyDeltaChanges(params: {
     month: PhotoMonthSyncEntry;
     entries: CloudAssetEntry[];
+    receivedEntries: CloudAssetEntry[];
     deleted: DriveFileData[];
     files: DriveFileData[];
     isCurrentDevice: boolean;
-  }): Promise<void> {
-    const { month, entries, deleted, files, isCurrentDevice } = params;
+  }): Promise<string[]> {
+    const { month, entries, receivedEntries, deleted, files, isCurrentDevice } = params;
     const { deviceId, year, month: monthNumber } = month;
 
     await this.evictStaleThumbnailCacheFiles(entries);
@@ -973,11 +1080,13 @@ class PhotoCloudBrowserService {
       await this.localDB.deleteCloudAsset(file.uuid);
     }
 
-    if (isCurrentDevice && entries.length > 0) {
+    let restoredIds: string[] = [];
+    if (isCurrentDevice && receivedEntries.length > 0) {
       const cloudDeletedIds = await this.localDB.getCloudDeletedRemoteIdsByCreationMonth(year, monthNumber);
-      const reappeared = entries.map((entry) => entry.remoteFileId).filter((id) => cloudDeletedIds.has(id));
+      const reappeared = receivedEntries.map((entry) => entry.remoteFileId).filter((id) => cloudDeletedIds.has(id));
       if (reappeared.length > 0) {
         await this.localDB.revertCloudDeleted(reappeared);
+        restoredIds = reappeared;
         logger.info(`[CloudDelta] ${formatMonthLabel(month)} — ${reappeared.length} photo(s) back from deleted`);
       }
     }
@@ -992,9 +1101,7 @@ class PhotoCloudBrowserService {
       await this.localDB.setMonthLastServerUpdatedAt(deviceId, year, monthNumber, newestUpdatedAt);
     }
 
-    if (entries.length > 0 || deleted.length > 0) {
-      this.notifyCloudIndexUpdated();
-    }
+    return restoredIds;
   }
 
   /** Logs what the delta did for one month, plus the first few discrepancies behind its counters. */
@@ -1162,7 +1269,12 @@ class PhotoCloudBrowserService {
     cycleStartedAt: number;
   }): Promise<Set<string>> {
     const { deviceId, year, month, isCurrentDevice, cycleStartedAt } = params;
-    const knownFromCloud = await this.localDB.getCloudAssetRemoteIdsByDeviceAndMonth(deviceId, year, month);
+    const knownFromCloud = await this.localDB.getCloudAssetRemoteIdsByDeviceAndMonth(
+      deviceId,
+      year,
+      month,
+      cycleStartedAt,
+    );
     logger.info(
       `[CloudBrowser] reconcileCloudDeletions — knownFromCloud=${knownFromCloud.size} in local DB for device=${deviceId} ${year}/${String(month).padStart(2, '0')}`,
     );
@@ -1265,6 +1377,13 @@ class PhotoCloudBrowserService {
         `[CloudBrowser] reconcileDeletedMonths — device=${deviceId}: ${cloudMonths.length} month(s) in local DB: ${JSON.stringify(cloudMonths)}`,
       );
       const monthSet = new Set(cloudMonths.map((m) => `${m.year}:${m.month}`));
+
+      const knownMonthEntries = await this.localDB.getMonthSyncEntriesByDevice(deviceId);
+      for (const entry of knownMonthEntries) {
+        if (!discoveredSet.has(`${deviceId}:${entry.year}:${entry.month}`)) {
+          await this.localDB.deleteMonthSyncEntry(deviceId, entry.year, entry.month);
+        }
+      }
 
       if (currentDeviceId && deviceId === currentDeviceId) {
         const syncedMonths = await this.localDB.getSyncedMonths(cycleStartedAt);

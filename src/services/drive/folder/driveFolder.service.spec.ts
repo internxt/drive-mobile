@@ -142,6 +142,28 @@ describe('fetching changed files inside a set of day folders', () => {
     );
   });
 
+  test('when the delta returns a file with its encryption version in camel case, then the file exposes it in the usual field', async () => {
+    mockedFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ files: [{ uuid: 'file-1', encryptVersion: '03-aes' }], nextCursor: null }),
+    } as never);
+
+    const page = await driveFolderService.getFolderDeltaChanges({ folderUuids: ['day-1'], updatedAt: '2026-09-01T00:00:00.000Z' });
+
+    expect(page.files[0].encrypt_version).toBe('03-aes');
+  });
+
+  test('when the delta returns a file with its encryption version already in snake case, then it is kept', async () => {
+    mockedFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ files: [{ uuid: 'file-1', encrypt_version: '03-aes' }], nextCursor: null }),
+    } as never);
+
+    const page = await driveFolderService.getFolderDeltaChanges({ folderUuids: ['day-1'], updatedAt: '2026-09-01T00:00:00.000Z' });
+
+    expect(page.files[0].encrypt_version).toBe('03-aes');
+  });
+
   test('when a delta file has no thumbnails, then it comes back with an empty list instead of failing', async () => {
     mockedFetch.mockResolvedValueOnce({
       ok: true,

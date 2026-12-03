@@ -435,4 +435,108 @@ describe('getting the video of a Live Photo that is only in the cloud', () => {
     expect(mockUpsertCloudAsset).not.toHaveBeenCalled();
     expect(result?.videoPath).toBe(`${PREVIEW_DIR}video-uuid.old-content.mov`);
   });
+
+  test('when the video of a Live Photo is missing from the local index, then its details are fetched, saved and the video is downloaded', async () => {
+    const photoRow = { ...savedPhoto, deviceId: 'device-7', folderDate: 1700000000000 };
+    mockGetCloudAssetById.mockImplementation(async (remoteFileId: string) =>
+      remoteFileId === 'video-uuid' ? null : photoRow,
+    );
+    mockGetFileMetadata.mockImplementation(async (remoteFileId: string) =>
+      remoteFileId === 'video-uuid'
+        ? {
+            uuid: 'video-uuid',
+            fileId: 'video-content',
+            bucket: 'photos-bucket',
+            size: '300',
+            plainName: 'IMG_0001',
+            type: 'mov',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            status: 'EXISTS',
+          }
+        : { fileId: 'photo-content', bucket: 'photos-bucket', size: '50' },
+    );
+
+    const result = await PhotoAssetFetchService.fetchLivePhotoComponents(livePhoto, makeSignal());
+
+    expect(mockUpsertCloudAsset).toHaveBeenCalledWith(
+      expect.objectContaining({
+        remoteFileId: 'video-uuid',
+        livePhotoRole: 'paired_video',
+        pairedRemoteFileId: 'cloud-uuid-1',
+        deviceId: 'device-7',
+        folderDate: 1700000000000,
+        fileId: 'video-content',
+        bucket: 'photos-bucket',
+      }),
+    );
+    expect(mockDownloadFile).toHaveBeenCalledWith(
+      expect.anything(),
+      'photos-bucket',
+      'video-content',
+      expect.objectContaining({ downloadPath: `${PREVIEW_DIR}video-uuid.video-content.mov` }),
+      300,
+    );
+    expect(result?.videoPath).toBe(`${PREVIEW_DIR}video-uuid.video-content.mov`);
+    const videoMetadataCalls = mockGetFileMetadata.mock.calls.filter(([remoteFileId]) => remoteFileId === 'video-uuid');
+    expect(videoMetadataCalls).toHaveLength(1);
+  });
+
+  test('when the video of a Live Photo is missing and its details cannot be fetched, then nothing is returned', async () => {
+    mockGetCloudAssetById.mockImplementation(async (remoteFileId: string) =>
+      remoteFileId === 'video-uuid' ? null : savedPhoto,
+    );
+    mockGetFileMetadata.mockRejectedValue(new Error('Network Error'));
+
+    const result = await PhotoAssetFetchService.fetchLivePhotoComponents(livePhoto, makeSignal());
+
+    expect(result).toBeNull();
+    expect(mockUpsertCloudAsset).not.toHaveBeenCalledWith(expect.objectContaining({ livePhotoRole: 'paired_video' }));
+  });
+
+  test('when the video of a Live Photo is missing and Drive has it in the trash, then nothing is saved or returned', async () => {
+    mockGetCloudAssetById.mockImplementation(async (remoteFileId: string) =>
+      remoteFileId === 'video-uuid' ? null : savedPhoto,
+    );
+    mockGetFileMetadata.mockResolvedValue({
+      uuid: 'video-uuid',
+      fileId: 'video-content',
+      bucket: 'photos-bucket',
+      size: '300',
+      plainName: 'IMG_0001',
+      type: 'mov',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'TRASHED',
+    });
+
+    const result = await PhotoAssetFetchService.fetchLivePhotoComponents(livePhoto, makeSignal());
+
+    expect(result).toBeNull();
+    expect(mockUpsertCloudAsset).not.toHaveBeenCalledWith(expect.objectContaining({ livePhotoRole: 'paired_video' }));
+  });
+
+  test('when the video of a Live Photo is missing and saving its details fails, then the video is still downloaded', async () => {
+    mockGetCloudAssetById.mockImplementation(async (remoteFileId: string) =>
+      remoteFileId === 'video-uuid' ? null : savedPhoto,
+    );
+    mockGetFileMetadata.mockImplementation(async (remoteFileId: string) =>
+      remoteFileId === 'video-uuid'
+        ? {
+            uuid: 'video-uuid',
+            fileId: 'video-content',
+            bucket: 'photos-bucket',
+            size: '300',
+            plainName: 'IMG_0001',
+            type: 'mov',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            status: 'EXISTS',
+          }
+        : { fileId: 'photo-content', bucket: 'photos-bucket', size: '50' },
+    );
+    mockUpsertCloudAsset.mockRejectedValue(new Error('Database error'));
+
+    const result = await PhotoAssetFetchService.fetchLivePhotoComponents(livePhoto, makeSignal());
+
+    expect(result).not.toBeNull();
+    expect(result?.videoPath).toBe(`${PREVIEW_DIR}video-uuid.video-content.mov`);
+  });
 });
