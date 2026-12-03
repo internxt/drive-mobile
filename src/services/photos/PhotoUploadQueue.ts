@@ -90,7 +90,7 @@ export const PhotoUploadQueue = {
     try {
       await PhotoUploadQueue.runJobs(jobs, deviceId, photosBucket, callbacks, signal);
     } finally {
-      if (currentController?.signal === signal) {
+      if (!PhotoUploadQueue.isCycleRunning() && currentController?.signal === signal) {
         currentController = null;
       }
     }
