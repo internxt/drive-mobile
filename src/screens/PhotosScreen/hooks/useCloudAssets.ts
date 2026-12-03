@@ -13,7 +13,6 @@ export interface CloudAssetsResult {
 export const useCloudAssets = (deviceFilterId?: string | null): CloudAssetsResult => {
   const [cloudItems, setCloudItems] = useState<CloudPhotoItem[]>([]);
   const cloudFetchRevision = useAppSelector((state) => state.photos.cloudFetchRevision);
-  const sessionUploadedAssets = useAppSelector((state) => state.photos.sessionUploadedAssets);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const reloadCloudFromDB = useCallback(async () => {
@@ -44,7 +43,7 @@ export const useCloudAssets = (deviceFilterId?: string | null): CloudAssetsResul
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [reloadCloudFromDB, cloudFetchRevision, sessionUploadedAssets]);
+  }, [reloadCloudFromDB, cloudFetchRevision]);
 
   return { cloudItems, reloadCloud: reloadCloudFromDB };
 };
