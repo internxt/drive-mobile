@@ -112,72 +112,46 @@ describe('date label formatting', () => {
 describe('local asset to photo item conversion', () => {
   test('when the asset is not synced and not uploading, then its backup state is not-backed', () => {
     const asset = makeAsset();
-    const item = assetToPhotoItem(asset, new Set(), new Set());
+    const item = assetToPhotoItem(asset, new Set());
     expect(item.backupState).toBe('not-backed');
   });
 
   test('when the asset is in the synced set, then its backup state is backed', () => {
     const asset = makeAsset({ id: 'asset-1' });
-    const item = assetToPhotoItem(asset, new Set(['asset-1']), new Set());
+    const item = assetToPhotoItem(asset, new Set(['asset-1']));
     expect(item.backupState).toBe('backed');
-  });
-
-  test('when the asset is currently uploading, then its backup state is uploading regardless of synced set', () => {
-    const asset = makeAsset({ id: 'asset-1' });
-    const item = assetToPhotoItem(asset, new Set(['asset-1']), new Set(['asset-1']));
-    expect(item.backupState).toBe('uploading');
   });
 
   test('when the asset is a photo, then media type is photo and duration is undefined', () => {
     const asset = makeAsset({ mediaType: MediaLibrary.MediaType.photo });
-    const item = assetToPhotoItem(asset, new Set(), new Set());
+    const item = assetToPhotoItem(asset, new Set());
     expect(item.mediaType).toBe('photo');
     expect(item.duration).toBeUndefined();
   });
 
   test('when the asset is a video, then media type is video and duration is formatted', () => {
     const asset = makeAsset({ mediaType: MediaLibrary.MediaType.video, duration: 125 });
-    const item = assetToPhotoItem(asset, new Set(), new Set());
+    const item = assetToPhotoItem(asset, new Set());
     expect(item.mediaType).toBe('video');
     expect(item.duration).toBe('2:05');
   });
 
   test('when a device asset is converted to a timeline item, then its modification time is carried over', () => {
     const asset = makeAsset({ modificationTime: new Date('2024-07-01T09:30:00').getTime() });
-    const item = assetToPhotoItem(asset, new Set(), new Set());
+    const item = assetToPhotoItem(asset, new Set());
     expect(item.modificationTime).toBe(new Date('2024-07-01T09:30:00').getTime());
   });
 
   test('when the asset is in the cloud-deleted set, then its backup state is cloud-deleted', () => {
     const asset = makeAsset({ id: 'asset-1' });
-    const item = assetToPhotoItem(asset, new Set(), new Set(), undefined, undefined, new Set(['asset-1']));
+    const item = assetToPhotoItem(asset, new Set(), undefined, undefined, new Set(['asset-1']));
     expect(item.backupState).toBe('cloud-deleted');
   });
 
   test('when the asset is both synced and cloud-deleted, then synced takes priority', () => {
     const asset = makeAsset({ id: 'asset-1' });
-    const item = assetToPhotoItem(
-      asset,
-      new Set(['asset-1']),
-      new Set(),
-      undefined,
-      undefined,
-      new Set(['asset-1']),
-    );
+    const item = assetToPhotoItem(asset, new Set(['asset-1']), undefined, undefined, new Set(['asset-1']));
     expect(item.backupState).toBe('backed');
-  });
-
-  test('when the asset is both uploading and cloud-deleted, then uploading takes priority', () => {
-    const asset = makeAsset({ id: 'asset-1' });
-    const item = assetToPhotoItem(
-      asset,
-      new Set(),
-      new Set(['asset-1']),
-      undefined,
-      undefined,
-      new Set(['asset-1']),
-    );
-    expect(item.backupState).toBe('uploading');
   });
 });
 
@@ -187,7 +161,7 @@ describe('grouping assets by date', () => {
       makeAsset({ id: 'a1', creationTime: new Date('2024-06-15T08:00:00').getTime() }),
       makeAsset({ id: 'a2', creationTime: new Date('2024-06-15T20:00:00').getTime() }),
     ];
-    const groups = groupAssetsByDate(assets, new Set(), new Set());
+    const groups = groupAssetsByDate(assets, new Set());
     expect(groups).toHaveLength(1);
     expect(groups[0].photos).toHaveLength(2);
   });
@@ -197,24 +171,24 @@ describe('grouping assets by date', () => {
       makeAsset({ id: 'a1', creationTime: new Date('2024-06-15T12:00:00').getTime() }),
       makeAsset({ id: 'a2', creationTime: new Date('2024-06-14T12:00:00').getTime() }),
     ];
-    const groups = groupAssetsByDate(assets, new Set(), new Set());
+    const groups = groupAssetsByDate(assets, new Set());
     expect(groups).toHaveLength(2);
   });
 
   test('when given an empty asset list, then returns no groups', () => {
-    expect(groupAssetsByDate([], new Set(), new Set())).toHaveLength(0);
+    expect(groupAssetsByDate([], new Set())).toHaveLength(0);
   });
 
   test('when an asset is synced, then the corresponding photo item has a backed state', () => {
     const asset = makeAsset({ id: 'a1' });
-    const groups = groupAssetsByDate([asset], new Set(['a1']), new Set());
+    const groups = groupAssetsByDate([asset], new Set(['a1']));
     const photo = groups[0].photos[0] as PhotoItem;
     expect(photo.backupState).toBe('backed');
   });
 
   test('when an asset is cloud-deleted, then the corresponding photo item has a cloud-deleted state', () => {
     const asset = makeAsset({ id: 'a1' });
-    const groups = groupAssetsByDate([asset], new Set(), new Set(), undefined, undefined, new Set(['a1']));
+    const groups = groupAssetsByDate([asset], new Set(), undefined, undefined, new Set(['a1']));
     const photo = groups[0].photos[0] as PhotoItem;
     expect(photo.backupState).toBe('cloud-deleted');
   });
@@ -425,7 +399,11 @@ describe('group sync status', () => {
 
 describe('building flat photo timeline', () => {
   test('when a single group with two photos is provided, then photos contains those two photos and one boundary', () => {
-    const group = makeDateGroup({ id: 'g1', label: 'Today', photos: [makePhotoItem({ id: 'p1' }), makePhotoItem({ id: 'p2' })] });
+    const group = makeDateGroup({
+      id: 'g1',
+      label: 'Today',
+      photos: [makePhotoItem({ id: 'p1' }), makePhotoItem({ id: 'p2' })],
+    });
     const { photos, boundaries } = buildFlatTimeline([makeTimelineGroup(group)]);
     expect(photos).toHaveLength(2);
     expect(photos[0].id).toBe('p1');
@@ -636,8 +614,12 @@ describe('merging cloud items into local groups', () => {
     const sameTime = new Date('2024-06-15T10:00:00').getTime();
     const localGroups = [makeDateGroup({ id: day.toDateString(), photos: [] })];
     const cloudItems = [
-      cloudEntryToPhotoItem(makeCloudEntry({ remoteFileId: 'b-remote', folderDate: day.getTime(), creationTimeApi: sameTime })),
-      cloudEntryToPhotoItem(makeCloudEntry({ remoteFileId: 'a-remote', folderDate: day.getTime(), creationTimeApi: sameTime })),
+      cloudEntryToPhotoItem(
+        makeCloudEntry({ remoteFileId: 'b-remote', folderDate: day.getTime(), creationTimeApi: sameTime }),
+      ),
+      cloudEntryToPhotoItem(
+        makeCloudEntry({ remoteFileId: 'a-remote', folderDate: day.getTime(), creationTimeApi: sameTime }),
+      ),
     ];
 
     const result = mergeCloudIntoGroups(localGroups, cloudItems);

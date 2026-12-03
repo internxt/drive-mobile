@@ -26,7 +26,6 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
     hasLoadedAllLocalAssets,
     syncedIds,
     cloudDeletedIds,
-    uploadingIdSet,
     burstRepresentativeIdSet,
     incompleteUploadBurstIdSet: incompleteBurstIdSet,
     localDeletionDetectedCount,
@@ -57,24 +56,9 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
   const localGroups = useMemo(
     () =>
       showLocalAssets
-        ? groupAssetsByDate(
-            assets,
-            syncedIds,
-            uploadingIdSet,
-            burstRepresentativeIdSet,
-            incompleteBurstIdSet,
-            cloudDeletedIds,
-          )
+        ? groupAssetsByDate(assets, syncedIds, burstRepresentativeIdSet, incompleteBurstIdSet, cloudDeletedIds)
         : [],
-    [
-      showLocalAssets,
-      assets,
-      syncedIds,
-      uploadingIdSet,
-      burstRepresentativeIdSet,
-      incompleteBurstIdSet,
-      cloudDeletedIds,
-    ],
+    [showLocalAssets, assets, syncedIds, burstRepresentativeIdSet, incompleteBurstIdSet, cloudDeletedIds],
   );
 
   const readyToMergeCloud = !showLocalAssets || hasLoadedLocalAssetsOnce;

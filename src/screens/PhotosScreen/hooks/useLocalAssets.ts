@@ -19,7 +19,6 @@ export interface LocalAssetsResult {
   hasLoadedAllLocalAssets: boolean;
   syncedIds: Set<string>;
   cloudDeletedIds: Set<string>;
-  uploadingIdSet: Set<string>;
   burstRepresentativeIdSet: Set<string>;
   incompleteUploadBurstIdSet: Set<string>;
   localDeletionDetectedCount: number;
@@ -37,12 +36,9 @@ export const useLocalAssets = (): LocalAssetsResult => {
   const appStateRef = useRef(AppState.currentState);
   const libraryChangeDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const uploadingAssetIds = useAppSelector((state) => state.photos.uploadingAssetIds);
   const permissionStatus = useAppSelector((state) => state.photos.permissionStatus);
   const deviceId = useAppSelector((state) => state.photos.deviceId);
   const isPhotosEnabled = isPermissionActive(permissionStatus);
-
-  const uploadingIdSet = useMemo(() => new Set(uploadingAssetIds), [uploadingAssetIds]);
 
   const {
     assets,
@@ -156,7 +152,6 @@ export const useLocalAssets = (): LocalAssetsResult => {
     hasLoadedAllLocalAssets,
     syncedIds,
     cloudDeletedIds,
-    uploadingIdSet,
     burstRepresentativeIdSet,
     incompleteUploadBurstIdSet,
     localDeletionDetectedCount,
