@@ -60,14 +60,16 @@ export interface FolderDeltaChangesPage {
 
 /**
  * Rewrites a delta file into the shape the rest of the app expects. The delta endpoint serializes
- * thumbnail fields in camelCase while every other file endpoint uses snake_case, so without this
- * every thumbnail reference read off a delta file resolves to undefined. Either spelling is
+ * file and thumbnail fields in camelCase while every other file endpoint uses snake_case, so without
+ * this every such reference read off a delta file resolves to undefined. Either spelling is
  * accepted, so the endpoint aligning with the others later does not break this.
  */
 const normalizeDeltaFile = (file: DriveFileData): DriveFileData => {
   const thumbnails = (file.thumbnails ?? []) as unknown as Record<string, unknown>[];
+  const camelCaseFile = file as unknown as Record<string, unknown>;
   return {
     ...file,
+    encrypt_version: file.encrypt_version ?? camelCaseFile.encryptVersion,
     thumbnails: thumbnails.map((thumbnail) => ({
       id: thumbnail.id,
       file_id: thumbnail.file_id ?? thumbnail.fileId,
