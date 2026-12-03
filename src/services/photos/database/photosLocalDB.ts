@@ -1,4 +1,5 @@
 import sqliteService from '../../SqliteService';
+import { PhotosDatabaseClosedError } from '../errors';
 import assetSyncTable from './tables/asset_sync';
 import cloudAssetTable from './tables/cloud_asset';
 import photoDayFolderTable from './tables/photo_day_folder';
@@ -400,6 +401,25 @@ const toMarkPendingParams = (assetId: string, mediaInfo?: AssetMediaInfo) => [
 
 class PhotosLocalDB {
   private initPromise: Promise<void> | null = null;
+  private isClosed = false;
+
+  /**
+   * Makes every write method throw `PhotosDatabaseClosedError` until `open()` is called.
+   * Reads, `reset` and `resetCloudAssets` keep working.
+   */
+  close(): void {
+    this.isClosed = true;
+  }
+
+  open(): void {
+    this.isClosed = false;
+  }
+
+  private ensureOpen(): void {
+    if (this.isClosed) {
+      throw new PhotosDatabaseClosedError();
+    }
+  }
 
   async init(): Promise<void> {
     this.initPromise ??= (async () => {
@@ -470,6 +490,7 @@ class PhotosLocalDB {
     statement: string,
     entries: Array<{ assetId: string; mediaInfo?: AssetMediaInfo }>,
   ): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeBulk(
       DB_NAME,
       statement,
@@ -483,6 +504,7 @@ class PhotosLocalDB {
     modificationTime: number | null,
     uploadRefs?: SyncedUploadRefs,
   ): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.markSynced, [
       assetId,
       remoteFileId,
@@ -499,6 +521,7 @@ class PhotosLocalDB {
     pairedVideoStatus: PairedVideoStatus,
     uploadRefs?: SyncedUploadRefs,
   ): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.markSyncedLivePhoto, [
       assetId,
       remoteFileId,
@@ -510,10 +533,12 @@ class PhotosLocalDB {
   }
 
   async resetErrorsToPending(): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.resetErrorsToPending);
   }
 
   async markError(assetId: string, errorMessage?: string): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.markError, [assetId, errorMessage ?? null]);
   }
 
@@ -526,6 +551,7 @@ class PhotosLocalDB {
   }
 
   async cacheAssetFileSize(assetId: string, fileSize: number): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.cacheFileSize, [fileSize, assetId]);
   }
 
@@ -612,6 +638,7 @@ class PhotosLocalDB {
   }
 
   async revertCloudDeleted(remoteFileIds: string[]): Promise<void> {
+    this.ensureOpen();
     if (remoteFileIds.length === 0) {
       return;
     }
@@ -623,10 +650,12 @@ class PhotosLocalDB {
   }
 
   async markCloudDeleted(remoteFileId: string): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.markCloudDeleted, [remoteFileId]);
   }
 
   async resetSyncedToPending(syncedBefore: number): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.resetSyncedToPending, [syncedBefore]);
   }
 
@@ -645,6 +674,7 @@ class PhotosLocalDB {
    * @param deviceId - Device folder uuid to forget.
    */
   async deleteDeviceData(deviceId: string): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.deleteByDevice, [deviceId]);
     await sqliteService.executeSql(DB_NAME, photoMonthSyncTable.statements.deleteByDevice, [deviceId]);
     await sqliteService.executeSql(DB_NAME, photoDayFolderTable.statements.deleteByDevice, [deviceId]);
@@ -683,6 +713,7 @@ class PhotosLocalDB {
   }
 
   async markAssetDeleted(assetId: string): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.markDeleted, [assetId]);
   }
 
@@ -692,6 +723,7 @@ class PhotosLocalDB {
    * @param assetIds - Ids of the local assets to remove from `asset_sync`.
    */
   async deleteAssetSyncBulk(assetIds: string[]): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeBulk(
       DB_NAME,
       assetSyncTable.statements.deleteById,
@@ -730,6 +762,7 @@ class PhotosLocalDB {
   // --- cloud_asset methods ---
 
   async upsertCloudAsset(entry: CloudAssetEntry): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.upsert, [
       entry.remoteFileId,
       entry.deviceId,
@@ -855,6 +888,7 @@ class PhotosLocalDB {
   }
 
   async setCloudThumbnailPath(remoteFileId: string, path: string | null): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.setThumbnailPath, [path, remoteFileId]);
   }
 
@@ -862,6 +896,7 @@ class PhotosLocalDB {
     remoteFileId: string,
     refs: { bucketId: string; bucketFile: string; type: string; localPath: string | null },
   ): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.setThumbnailRefs, [
       refs.bucketId,
       refs.bucketFile,
@@ -872,6 +907,7 @@ class PhotosLocalDB {
   }
 
   async deleteCloudAsset(remoteFileId: string): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.delete, [remoteFileId]);
   }
 
@@ -902,6 +938,7 @@ class PhotosLocalDB {
     memberCount: number | null,
     uploadRefs?: SyncedUploadRefs,
   ): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.markSyncedBurst, [
       assetId,
       remoteFileId,
@@ -962,6 +999,7 @@ class PhotosLocalDB {
   }
 
   async restoreEntries(entries: ManifestAssetEntry[]): Promise<void> {
+    this.ensureOpen();
     if (entries.length === 0) {
       return;
     }
@@ -997,6 +1035,7 @@ class PhotosLocalDB {
    * @param entries - One per month discovered, with the month folder's uuid.
    */
   async upsertMonthSyncEntries(entries: PhotoMonthFolderRef[]): Promise<void> {
+    this.ensureOpen();
     if (entries.length === 0) return;
     await sqliteService.executeBulk(
       DB_NAME,
@@ -1014,6 +1053,7 @@ class PhotosLocalDB {
    * @param checkedAt - When the delta asked.
    */
   async setMonthLastDeltaCheckAt(deviceId: string, year: number, month: number, checkedAt: number): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, photoMonthSyncTable.statements.setLastDeltaCheckAt, [
       checkedAt,
       deviceId,
@@ -1036,6 +1076,7 @@ class PhotosLocalDB {
     month: number,
     lastServerUpdatedAt: number,
   ): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, photoMonthSyncTable.statements.setLastServerUpdatedAt, [
       lastServerUpdatedAt,
       deviceId,
@@ -1060,6 +1101,7 @@ class PhotosLocalDB {
     monthFolderUuid: string;
     fullySyncedAt: number;
   }): Promise<void> {
+    this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, photoMonthSyncTable.statements.markFullySynced, [
       params.deviceId,
       params.year,
@@ -1095,6 +1137,7 @@ class PhotosLocalDB {
   }
 
   async deleteMonthSyncEntry(deviceId: string, year: number, month: number): Promise<void> {
+    this.ensureOpen();
     await sqliteService.transaction(DB_NAME, async (tx) => {
       await tx.executeSql(photoMonthSyncTable.statements.delete, [deviceId, year, month]);
       await tx.executeSql(photoDayFolderTable.statements.deleteByMonth, [deviceId, year, month]);
@@ -1107,6 +1150,7 @@ class PhotosLocalDB {
    * @param entries - One per day folder, keyed by its uuid.
    */
   async upsertDayFolders(entries: PhotoDayFolderEntry[]): Promise<void> {
+    this.ensureOpen();
     if (entries.length === 0) return;
     await sqliteService.executeBulk(
       DB_NAME,
@@ -1125,6 +1169,7 @@ class PhotosLocalDB {
   }
 
   async deleteDayFolders(dayFolderUuids: string[]): Promise<void> {
+    this.ensureOpen();
     if (dayFolderUuids.length === 0) return;
     const placeholders = this.buildInClausePlaceholders(dayFolderUuids);
     await sqliteService.executeSql(DB_NAME, photoDayFolderTable.statements.deleteByUuids(placeholders), dayFolderUuids);
@@ -1137,6 +1182,7 @@ class PhotosLocalDB {
    * @returns How many day folders were seeded, or 0 when the table already had rows.
    */
   async seedDayFoldersFromCloudAssets(): Promise<number> {
+    this.ensureOpen();
     const existing = await sqliteService.getFirstAsync<{ total: number }>(
       DB_NAME,
       photoDayFolderTable.statements.countAll,

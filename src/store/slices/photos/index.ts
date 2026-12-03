@@ -12,6 +12,7 @@ import { PhotoDeduplicator } from 'src/services/photos/PhotoDeduplicator';
 import { PhotoDeviceManager } from 'src/services/photos/PhotoDeviceId';
 import { photoSyncManifestService } from 'src/services/photos/PhotoSyncManifestService';
 import { PhotoUploadQueue } from 'src/services/photos/PhotoUploadQueue';
+import { PhotosDatabaseClosedError } from 'src/services/photos/errors';
 import { BurstNativeModule } from 'src/services/photos/burst/BurstNativeModule';
 import { photosLocalDB } from 'src/services/photos/database/photosLocalDB';
 import {
@@ -331,6 +332,10 @@ export const runDiscoveryThunk = createAsyncThunk<void, void, { state: RootState
         `[Discovery] Complete — scanned: ${scannedAssets.length}, new: ${newAssets.length}, edited: ${editedAssets.length}`,
       );
     } catch (error) {
+      if (error instanceof PhotosDatabaseClosedError) {
+        logger.info('[Discovery] Stopped: database closed');
+        return;
+      }
       logger.error('[Discovery] Failed', { error });
       dispatch(photosSlice.actions.setSyncStatus('error'));
     }
@@ -365,13 +370,17 @@ export const runFullCloudHistorySyncThunk = createAsyncThunk<void, { force?: boo
         onMonthFetched: () => dispatch(photosSlice.actions.incrementCloudFetchRevision()),
       });
     } catch (error) {
+      if (error instanceof PhotosDatabaseClosedError) {
+        logger.info('[CloudHistorySync] Stopped: database closed');
+        return;
+      }
       logger.error('[CloudHistorySync] Error during full cloud history sync', { error });
     } finally {
       dispatch(photosSlice.actions.setIsFetchingCloudHistory(false));
     }
   },
   {
-    condition: (_, { getState }) => !getState().photos.isFetchingCloudHistory,
+    condition: (_, { getState }) => getState().photos.enabled && !getState().photos.isFetchingCloudHistory,
   },
 );
 
@@ -594,7 +603,6 @@ export const photosSlice = createSlice({
 export const photosActions = photosSlice.actions;
 
 const SIGN_OUT_DRAIN_TIMEOUT_MS = 2 * 60 * 1000;
-const SIGN_OUT_CLOUD_INDEX_DRAIN_TIMEOUT_MS = 30 * 1000;
 
 export const signOutThunk = createAsyncThunk<void, void, { state: RootState }>(
   'photos/signOut',
@@ -609,9 +617,7 @@ export const signOutThunk = createAsyncThunk<void, void, { state: RootState }>(
       await photoSyncManifestService.uploadManifest(deviceId, photosBucket).catch(errorService.reportError);
     }
 
-    await photoCloudBrowser
-      .waitForPendingCloudIndexUpdates(SIGN_OUT_CLOUD_INDEX_DRAIN_TIMEOUT_MS)
-      .catch(errorService.reportError);
+    photosLocalDB.close();
 
     await Promise.all([photosLocalDB.reset(), photosLocalDB.resetCloudAssets()]).catch(errorService.reportError);
     dispatch(photosActions.resetState());

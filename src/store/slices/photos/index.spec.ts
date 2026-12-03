@@ -100,7 +100,6 @@ jest.mock('src/services/photos/PhotoCloudBrowser', () => ({
     cleanupOrphanedAssetSync: jest.fn().mockResolvedValue(0),
     recordSyncedAsset: jest.fn().mockResolvedValue(undefined),
     subscribeToCloudIndexUpdates: jest.fn().mockReturnValue(jest.fn()),
-    waitForPendingCloudIndexUpdates: jest.fn().mockResolvedValue(undefined),
   },
 }));
 
@@ -136,6 +135,7 @@ jest.mock('src/services/photos/database/photosLocalDB', () => ({
     resetErrorsToPending: jest.fn().mockResolvedValue(undefined),
     getAssetUploadErroredCount: jest.fn().mockResolvedValue(0),
     hasAnyAssetSyncEntry: jest.fn().mockResolvedValue(true),
+    close: jest.fn(),
     reset: jest.fn().mockResolvedValue(undefined),
     resetCloudAssets: jest.fn().mockResolvedValue(undefined),
     seedDayFoldersFromCloudAssets: jest.fn().mockResolvedValue(0),
@@ -227,7 +227,6 @@ describe('photos slice', () => {
     mockCloudBrowser.syncAllHistory.mockResolvedValue(undefined);
     mockCloudBrowser.syncDeltaChanges.mockResolvedValue(undefined);
     mockCloudBrowser.cleanupOrphanedAssetSync.mockResolvedValue(0);
-    mockCloudBrowser.waitForPendingCloudIndexUpdates.mockResolvedValue(undefined);
     mockCloudBrowser.recordSyncedAsset.mockResolvedValue(undefined);
     mockCloudBrowser.subscribeToCloudIndexUpdates.mockReturnValue(jest.fn());
     // Prevent checkPermissionRevocationThunk from overwriting permissionStatus with undefined
@@ -661,11 +660,22 @@ describe('photos slice', () => {
       });
 
       const store = makeStore();
+      store.dispatch(photosSlice.actions.setState({ enabled: true }));
+
+      await store.dispatch(runFullCloudHistorySyncThunk());
+      store.dispatch(photosSlice.actions.setState({ enabled: false }));
+
+      expect(capturedIsCancelled?.()).toBe(true);
+    });
+
+    test('when backup is disabled, then the cloud history sync does not start', async () => {
+      const store = makeStore();
       store.dispatch(photosSlice.actions.setState({ enabled: false }));
 
       await store.dispatch(runFullCloudHistorySyncThunk());
 
-      expect(capturedIsCancelled?.()).toBe(true);
+      expect(mockPhotosLocalDB.init).not.toHaveBeenCalled();
+      expect(mockCloudBrowser.syncAllHistory).not.toHaveBeenCalled();
     });
 
     test('when the cloud sync finishes, then the fetching flag is cleared', async () => {
@@ -1019,35 +1029,25 @@ describe('photos slice', () => {
       expect(mockPhotosLocalDB.resetCloudAssets).toHaveBeenCalled();
     });
 
-    test('when a month backfill is still pending when sign out starts, then local state is not wiped until it settles', async () => {
-      let releaseBackfill!: () => void;
-      mockCloudBrowser.waitForPendingCloudIndexUpdates.mockImplementationOnce(
-        () =>
-          new Promise<void>((resolve) => {
-            releaseBackfill = resolve;
-          }),
-      );
-      const store = makeStore();
-
-      const signOutPromise = store.dispatch(signOutThunk());
-      await flushAsyncWork();
-
-      expect(mockPhotosLocalDB.reset).not.toHaveBeenCalled();
-
-      releaseBackfill();
-      await signOutPromise;
-
-      expect(mockPhotosLocalDB.reset).toHaveBeenCalled();
-    });
-
-    test('when waiting for the pending month backfills fails during sign out, then local state is still wiped', async () => {
-      mockCloudBrowser.waitForPendingCloudIndexUpdates.mockRejectedValueOnce(new Error('backfill failed'));
+    test('when the user signs out, then the database is closed before it is wiped', async () => {
       const store = makeStore();
 
       await store.dispatch(signOutThunk());
 
-      expect(mockPhotosLocalDB.reset).toHaveBeenCalled();
-      expect(mockPhotosLocalDB.resetCloudAssets).toHaveBeenCalled();
+      const closeOrder = mockPhotosLocalDB.close.mock.invocationCallOrder[0];
+      expect(closeOrder).toBeLessThan(mockPhotosLocalDB.reset.mock.invocationCallOrder[0]);
+      expect(closeOrder).toBeLessThan(mockPhotosLocalDB.resetCloudAssets.mock.invocationCallOrder[0]);
+    });
+
+    test('when the user signs out with a device registered, then the database is closed only after the manifest upload', async () => {
+      const store = makeStore();
+      store.dispatch(photosSlice.actions.setState({ deviceId: 'device-1', photosBucket: 'bucket-1' }));
+
+      await store.dispatch(signOutThunk());
+
+      expect(mockPhotoSyncManifestService.uploadManifest.mock.invocationCallOrder[0]).toBeLessThan(
+        mockPhotosLocalDB.close.mock.invocationCallOrder[0],
+      );
     });
 
     test('when an upload cycle is still finishing when sign out starts, then local state is not wiped until the cycle drains', async () => {

@@ -1,7 +1,9 @@
 import fileSystemService from '@internxt-mobile/services/FileSystemService';
+import { logger } from 'src/services/common';
 import { driveFolderService } from 'src/services/drive/folder/driveFolder.service';
 import { photosLocalDB } from './database/photosLocalDB';
 import { photoCloudBrowser } from './PhotoCloudBrowser';
+import { PhotosDatabaseClosedError } from './errors';
 import { photosDeviceService } from './photosDeviceService';
 
 jest.mock('src/services/drive/folder/driveFolder.service', () => ({
@@ -105,10 +107,18 @@ const makeDevice = (uuid: string, plainName: string, status: 'EXISTS' | 'TRASHED
   status,
 });
 
+const BACKGROUND_FLUSH_ROUNDS = 10;
+
+const flushBackgroundBackfills = async () => {
+  for (let round = 0; round < BACKGROUND_FLUSH_ROUNDS; round++) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+};
+
 afterEach(async () => {
   // queueMonthBackfill fires fire-and-forget — drain it so a test's dangling backfill can't run
   // during a later test and steal its mockResolvedValueOnce queue or its coalescing key.
-  await photoCloudBrowser.waitForPendingCloudIndexUpdates();
+  await flushBackgroundBackfills();
 });
 
 beforeEach(() => {
@@ -446,7 +456,7 @@ describe('PhotoCloudBrowser month backfill coalescing', () => {
     expect(fetchMonthSpy).toHaveBeenCalledTimes(1);
 
     resolveFirstFetch(0);
-    await photoCloudBrowser.waitForPendingCloudIndexUpdates();
+    await flushBackgroundBackfills();
 
     // Exactly one coalesced re-run happened after the first call settled — not a second full
     // fetchMonth per queued asset.
@@ -454,58 +464,27 @@ describe('PhotoCloudBrowser month backfill coalescing', () => {
     fetchMonthSpy.mockRestore();
   });
 
-  test('when a month backfill never settles, then waiting with a timeout resolves once the timeout elapses', async () => {
-    jest.useFakeTimers();
-    const waitTimeoutMs = 30 * 1000;
-    let resolveFetch!: (count: number) => void;
-    const fetchMonthSpy = jest.spyOn(photoCloudBrowser, 'fetchMonth').mockImplementation(
-      () =>
-        new Promise<number>((resolve) => {
-          resolveFetch = resolve;
-        }),
-    );
-    mockPhotosLocalDB.getStatus.mockResolvedValueOnce(makeAssetSyncEntry());
-    mockPhotosLocalDB.getCloudAssetById.mockResolvedValueOnce(null);
-    await photoCloudBrowser.recordSyncedAsset('asset-1', 'device-1');
-
-    let hasResolved = false;
-    const waitPromise = photoCloudBrowser.waitForPendingCloudIndexUpdates(waitTimeoutMs).then(() => {
-      hasResolved = true;
+  test('when the database closes during a backfill, then the backfill is not queued again and no warning is logged', async () => {
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    let rejectFirstFetch!: (error: Error) => void;
+    const firstFetch = new Promise<number>((_, reject) => {
+      rejectFirstFetch = reject;
     });
-
-    await jest.advanceTimersByTimeAsync(waitTimeoutMs - 1);
-    expect(hasResolved).toBe(false);
-
-    await jest.advanceTimersByTimeAsync(1);
-    await waitPromise;
-    expect(hasResolved).toBe(true);
-
-    resolveFetch(0);
-    jest.useRealTimers();
-    fetchMonthSpy.mockRestore();
-  });
-
-  test('when the month backfill settles before the timeout, then waiting resolves right away and no timer is left pending', async () => {
-    jest.useFakeTimers();
-    const waitTimeoutMs = 30 * 1000;
-    let resolveFetch!: (count: number) => void;
-    const fetchMonthSpy = jest.spyOn(photoCloudBrowser, 'fetchMonth').mockImplementation(
-      () =>
-        new Promise<number>((resolve) => {
-          resolveFetch = resolve;
-        }),
-    );
-    mockPhotosLocalDB.getStatus.mockResolvedValueOnce(makeAssetSyncEntry());
-    mockPhotosLocalDB.getCloudAssetById.mockResolvedValueOnce(null);
+    const fetchMonthSpy = jest
+      .spyOn(photoCloudBrowser, 'fetchMonth')
+      .mockReturnValueOnce(firstFetch)
+      .mockResolvedValue(0);
+    mockPhotosLocalDB.getStatus.mockResolvedValue(makeAssetSyncEntry());
+    mockPhotosLocalDB.getCloudAssetById.mockResolvedValue(null);
     await photoCloudBrowser.recordSyncedAsset('asset-1', 'device-1');
+    await photoCloudBrowser.recordSyncedAsset('asset-2', 'device-1');
 
-    const waitPromise = photoCloudBrowser.waitForPendingCloudIndexUpdates(waitTimeoutMs);
-    resolveFetch(0);
-    await waitPromise;
+    rejectFirstFetch(new PhotosDatabaseClosedError());
+    await flushBackgroundBackfills();
 
-    expect(jest.getTimerCount()).toBe(0);
-
-    jest.useRealTimers();
+    expect(fetchMonthSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
     fetchMonthSpy.mockRestore();
   });
 
@@ -515,7 +494,7 @@ describe('PhotoCloudBrowser month backfill coalescing', () => {
     mockPhotosLocalDB.getStatus.mockResolvedValueOnce(makeAssetSyncEntry());
     mockPhotosLocalDB.getCloudAssetById.mockResolvedValueOnce(null);
     await photoCloudBrowser.recordSyncedAsset('asset-1', 'device-1');
-    await photoCloudBrowser.waitForPendingCloudIndexUpdates();
+    await flushBackgroundBackfills();
 
     expect(fetchMonthSpy).toHaveBeenCalledTimes(1);
     fetchMonthSpy.mockRestore();
@@ -868,6 +847,32 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
     expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(2);
+  });
+
+  test('when the database closes during a full sync, then the remaining months are not processed and no warning is logged', async () => {
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const errorSpy = jest.spyOn(logger, 'error').mockImplementation(() => undefined);
+    mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
+    const months = ['01', '02', '03', '04', '05', '06'].map((name) => makeFolder(`m${name}-uuid`, name));
+    mockPhotosLocalDB.getMonthLastFullSyncAt.mockResolvedValue(null);
+    mockFolderService.getFolderFolders
+      .mockResolvedValueOnce({ folders: [makeFolder('year-uuid', '2024')] } as never)
+      .mockResolvedValueOnce({ folders: months } as never)
+      .mockResolvedValue({ folders: [makeFolder('day-uuid', '15')] } as never);
+    mockFolderService.getFolderContentByUuid.mockResolvedValue({
+      files: [makeFile('file-uuid', 'photo.jpg')],
+    } as never);
+    mockPhotosLocalDB.upsertCloudAsset.mockRejectedValue(new PhotosDatabaseClosedError());
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
+
+    const concurrentMonthsCount = 3;
+    expect(mockPhotosLocalDB.getMonthLastFullSyncAt).toHaveBeenCalledTimes(concurrentMonthsCount);
+    expect(mockPhotosLocalDB.markCloudDeleted).not.toHaveBeenCalled();
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+    errorSpy.mockRestore();
   });
 
   test('when discovery returns months across two years, then results are processed in newest-first order', async () => {
