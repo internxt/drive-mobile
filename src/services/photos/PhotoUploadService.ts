@@ -403,7 +403,7 @@ const uploadPairedVideo = async (params: {
  * @param params.signal - Aborts the upload when triggered.
  * @returns UUID of the replaced or newly created Drive entry, plus the content/thumbnail refs
  *   this call generated. `thumbnail` is null when there is no `thumbnailSource`.
- *   `folderUuid` is set only when a new entry was created.
+ *   `folderUuid` is set only when the content ends up in another entry of `folderUuid`, new or reused.
  */
 const replaceRemoteFile = async (params: {
   localFilePath: string;
