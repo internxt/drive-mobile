@@ -114,6 +114,7 @@ const persistPhotosSettings = async (state: PhotosState): Promise<void> => {
 };
 
 let unsubscribeNetworkRecovery: (() => void) | null = null;
+let unsubscribeCloudIndexUpdates: (() => void) | null = null;
 
 export const hydratePhotosStateThunk = createAsyncThunk<void, void, { state: RootState }>(
   'photos/setState',
@@ -129,6 +130,11 @@ export const hydratePhotosStateThunk = createAsyncThunk<void, void, { state: Roo
         logger.info('[Photos] Network recovered — resuming backup cycle');
         dispatch(runBackupCycleThunk());
       }
+    });
+
+    unsubscribeCloudIndexUpdates?.();
+    unsubscribeCloudIndexUpdates = photoCloudBrowser.subscribeToCloudIndexUpdates(() => {
+      dispatch(photosSlice.actions.incrementCloudFetchRevision());
     });
 
     await photosLocalDB.init();
@@ -229,11 +235,12 @@ export const checkPermissionRevocationThunk = createAsyncThunk<void, void, { sta
 
 export const initDeviceIdThunk = createAsyncThunk<string, void, { state: RootState }>(
   'photos/initDeviceId',
-  async (_, { dispatch }) => {
+  async (_, { getState, dispatch }) => {
     try {
       const { deviceId, bucket } = await PhotoDeviceManager.ensureDeviceFolder();
       dispatch(photosSlice.actions.setDeviceId(deviceId));
       dispatch(photosSlice.actions.setPhotosBucket(bucket));
+      await persistPhotosSettings(getState().photos);
       return deviceId;
     } catch (err) {
       if (err instanceof AxiosResponseError && err.status === HTTP_PAYMENT_REQUIRED) {
@@ -301,7 +308,10 @@ export const runDiscoveryThunk = createAsyncThunk<void, void, { state: RootState
         photosLocalDB.markPendingEditBulk(editedAssets.map(transformToPendingEntry)),
       ]);
       const localAssetIdSet = new Set(scannedAssets.map((a) => a.id));
-      const orphanedAssetsSyncRemovedCount = await photosLocalDB.cleanupOrphanedAssetSync(localAssetIdSet);
+      const orphanedAssetsSyncRemovedCount = await photoCloudBrowser.cleanupOrphanedAssetSync(
+        localAssetIdSet,
+        getState().photos.deviceId,
+      );
       if (orphanedAssetsSyncRemovedCount > 0) {
         logger.info(
           `[Discovery] Removed ${orphanedAssetsSyncRemovedCount} asset_sync entries for locally deleted assets`,
@@ -335,6 +345,12 @@ export const runFullCloudHistorySyncThunk = createAsyncThunk<void, { force?: boo
     dispatch(photosSlice.actions.setIsFetchingCloudHistory(true));
     try {
       await photosLocalDB.init();
+
+      const seededDayFolders = await photosLocalDB.seedDayFoldersFromCloudAssets();
+      if (seededDayFolders > 0) {
+        logger.info(`[CloudDelta] Seeded ${seededDayFolders} day folder(s) from the local cloud index`);
+      }
+
       await photoCloudBrowser.syncAllHistory({
         force,
         onMonthFetched: () => dispatch(photosSlice.actions.incrementCloudFetchRevision()),
@@ -342,6 +358,12 @@ export const runFullCloudHistorySyncThunk = createAsyncThunk<void, { force?: boo
         currentDeviceId: getState().photos.deviceId ?? undefined,
       });
       logger.info('[CloudHistorySync] Full history sync complete');
+
+      await photoCloudBrowser.syncDeltaChanges({
+        isCancelled: () => !getState().photos.enabled,
+        currentDeviceId: getState().photos.deviceId ?? undefined,
+        onMonthFetched: () => dispatch(photosSlice.actions.incrementCloudFetchRevision()),
+      });
     } catch (error) {
       logger.error('[CloudHistorySync] Error during full cloud history sync', { error });
     } finally {
@@ -572,6 +594,7 @@ export const photosSlice = createSlice({
 export const photosActions = photosSlice.actions;
 
 const SIGN_OUT_DRAIN_TIMEOUT_MS = 2 * 60 * 1000;
+const SIGN_OUT_CLOUD_INDEX_DRAIN_TIMEOUT_MS = 30 * 1000;
 
 export const signOutThunk = createAsyncThunk<void, void, { state: RootState }>(
   'photos/signOut',
@@ -585,6 +608,10 @@ export const signOutThunk = createAsyncThunk<void, void, { state: RootState }>(
     if (deviceId && photosBucket) {
       await photoSyncManifestService.uploadManifest(deviceId, photosBucket).catch(errorService.reportError);
     }
+
+    await photoCloudBrowser
+      .waitForPendingCloudIndexUpdates(SIGN_OUT_CLOUD_INDEX_DRAIN_TIMEOUT_MS)
+      .catch(errorService.reportError);
 
     await Promise.all([photosLocalDB.reset(), photosLocalDB.resetCloudAssets()]).catch(errorService.reportError);
     dispatch(photosActions.resetState());
