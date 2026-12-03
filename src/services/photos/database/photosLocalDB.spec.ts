@@ -1,5 +1,8 @@
 import sqliteService from '../../SqliteService';
 import { photosLocalDB } from './photosLocalDB';
+import cloudAssetTable from './tables/cloud_asset';
+import photoDayFolderTable from './tables/photo_day_folder';
+import photoMonthSyncTable from './tables/photo_month_sync';
 
 jest.mock('../../SqliteService', () => ({
   __esModule: true,
@@ -14,6 +17,8 @@ jest.mock('../../SqliteService', () => ({
 }));
 
 const mockSqlite = sqliteService as jest.Mocked<typeof sqliteService>;
+
+const CYCLE_STARTED_AT_MS = 1_700_000_123_456;
 
 describe('photosLocalDB', () => {
   beforeEach(() => {
@@ -614,13 +619,18 @@ describe('photosLocalDB cloud asset methods', () => {
     expect(result).toBeNull();
   });
 
-  test('when known cloud asset remote ids are looked up for a device/month, then rows with discoveredAt 0 are excluded from the query', async () => {
+  test('when known cloud asset remote ids are looked up for a device and month, then the month range and the cycle start are passed to the query', async () => {
     mockSqlite.getAllAsync.mockResolvedValueOnce([]);
 
-    await photosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth('device-1', 2024, 6);
+    await photosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth('device-1', 2024, 6, CYCLE_STARTED_AT_MS);
 
-    const [, stmt] = mockSqlite.getAllAsync.mock.calls[0];
-    expect(stmt).toContain('discovered_at != 0');
+    const [, , params] = mockSqlite.getAllAsync.mock.calls[0];
+    expect(params).toEqual([
+      'device-1',
+      new Date(2024, 5, 1).getTime(),
+      new Date(2024, 6, 1).getTime(),
+      CYCLE_STARTED_AT_MS,
+    ]);
   });
 
   test('when a cloud asset is upserted, then all its fields are passed to the database', async () => {
@@ -916,6 +926,17 @@ describe('photosLocalDB cloud asset methods', () => {
     const [, sql] = mockSqlite.getAllAsync.mock.calls[0];
     expect(sql).toContain('status NOT IN (\'cloud_deleted\', \'deleted\')');
     expect(sql).not.toContain('status = \'synced\'');
+  });
+
+  test('when the cloud index is reset, then the cloud assets are cleared first, followed by the month sync marks and the day folders', async () => {
+    await photosLocalDB.resetCloudAssets();
+
+    const executedStatements = mockSqlite.executeSql.mock.calls.map(([, statement]) => statement);
+    expect(executedStatements).toEqual([
+      cloudAssetTable.statements.reset,
+      photoMonthSyncTable.statements.reset,
+      photoDayFolderTable.statements.reset,
+    ]);
   });
 
   describe('when fetching pending assets', () => {
@@ -1259,9 +1280,16 @@ describe('photosLocalDB month and day folder tracking', () => {
   });
 
   test('when a month is forgotten, then its day folders are forgotten with it', async () => {
+    const executeSql = jest.fn();
+    mockSqlite.transaction.mockImplementation(async (_name, scope) => {
+      await scope({ executeSql });
+    });
+
     await photosLocalDB.deleteMonthSyncEntry('device-1', 2026, 9);
 
-    const statements = mockSqlite.executeSql.mock.calls.map(([, stmt]) => stmt as string);
+    expect(mockSqlite.transaction).toHaveBeenCalledTimes(1);
+    expect(mockSqlite.executeSql).not.toHaveBeenCalled();
+    const statements = executeSql.mock.calls.map(([stmt]) => stmt as string);
     expect(statements.some((stmt) => stmt.includes('DELETE FROM photo_month_sync'))).toBe(true);
     expect(statements.some((stmt) => stmt.includes('DELETE FROM photo_day_folder'))).toBe(true);
   });

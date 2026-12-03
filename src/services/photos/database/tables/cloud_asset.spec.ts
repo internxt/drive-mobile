@@ -1,0 +1,289 @@
+import { DatabaseSync } from 'node:sqlite';
+import cloudAssetTable from './cloud_asset';
+
+const { statements, TABLE_NAME, KEYS_KEPT_WHEN_INCOMING_IS_EMPTY } = cloudAssetTable;
+
+const DEVICE_ID = 'device-1';
+const OTHER_DEVICE_ID = 'device-2';
+const MONTH_START = Date.UTC(2024, 5, 1);
+const MONTH_END = Date.UTC(2024, 6, 1);
+const INSIDE_MONTH = Date.UTC(2024, 5, 15);
+const OUTSIDE_MONTH = Date.UTC(2024, 7, 15);
+const ONE_SECOND_MS = 1000;
+const CYCLE_STARTED_AT = Date.UTC(2024, 8, 1);
+const BEFORE_CYCLE = CYCLE_STARTED_AT - ONE_SECOND_MS;
+const DISCOVERED_AT = Date.UTC(2024, 8, 2);
+const NEWER_DISCOVERED_AT = Date.UTC(2024, 8, 3);
+const UNCONFIRMED_DISCOVERED_AT = 0;
+const FILE_NAME = 'photo.jpg';
+const KEPT_COLUMNS = [
+  'file_id',
+  'thumbnail_bucket_id',
+  'thumbnail_bucket_file',
+  'thumbnail_type',
+  'plain_name',
+  'extension',
+  'bucket',
+  'folder_uuid',
+  'creation_time_api',
+  'modification_time',
+  'updated_at',
+  'status',
+  'encrypt_version',
+  'burst_role',
+  'burst_group_id',
+];
+const EXPECTED_KEPT_KEYS = [
+  'fileId',
+  'thumbnailBucketId',
+  'thumbnailBucketFile',
+  'thumbnailType',
+  'plainName',
+  'extension',
+  'bucket',
+  'folderUuid',
+  'creationTimeApi',
+  'modificationTime',
+  'updatedAt',
+  'status',
+  'encryptVersion',
+  'burstRole',
+  'burstGroupId',
+];
+const ALWAYS_OVERWRITTEN_COLUMNS = [
+  'device_id',
+  'folder_date',
+  'file_name',
+  'file_size',
+  'is_live_photo',
+  'live_photo_role',
+  'paired_remote_file_id',
+  'uploaded_at',
+  'is_favorite',
+];
+const SPECIAL_RULE_COLUMNS = ['thumbnail_path', 'discovered_at'];
+const SET_CLAUSE_MARKER = 'DO UPDATE SET';
+const SQL_LINE_COMMENT = /--.*$/gm;
+
+const normalizeWhitespace = (sql: string) => sql.replace(/\s+/g, ' ');
+
+const splitTopLevelAssignments = (setClause: string): string[] => {
+  const assignments: string[] = [];
+  let depth = 0;
+  let current = '';
+  setClause.split(/(\s+|,|\(|\))/).forEach((token) => {
+    if (token === '(' || token.toUpperCase() === 'CASE') {
+      depth += 1;
+    } else if (token === ')' || token.toUpperCase() === 'END') {
+      depth -= 1;
+    }
+    if (token === ',' && depth === 0) {
+      assignments.push(current.trim());
+      current = '';
+      return;
+    }
+    current += token;
+  });
+  assignments.push(current.trim());
+  return assignments;
+};
+
+type CloudAssetRow = {
+  remoteFileId: string;
+  deviceId?: string;
+  folderDate?: number;
+  discoveredAt: number;
+  uploadedAt: number;
+};
+
+const buildUpsertParams = ({
+  remoteFileId,
+  deviceId = DEVICE_ID,
+  folderDate = INSIDE_MONTH,
+  discoveredAt,
+  uploadedAt,
+}: CloudAssetRow) => [
+  remoteFileId,
+  deviceId,
+  folderDate,
+  FILE_NAME,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  discoveredAt,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  0,
+  null,
+  null,
+  null,
+  null,
+  uploadedAt,
+  0,
+];
+
+const upsertRow = (database: DatabaseSync, row: CloudAssetRow) => {
+  database.prepare(statements.upsert).run(...buildUpsertParams(row));
+};
+
+const readRemoteIds = (database: DatabaseSync, deviceId = DEVICE_ID, cutoff = CYCLE_STARTED_AT): string[] => {
+  const rows = database
+    .prepare(statements.getRemoteIdsByDeviceAndMonth)
+    .all(deviceId, MONTH_START, MONTH_END, cutoff) as { remote_file_id: string }[];
+  return rows.map((row) => row.remote_file_id).sort();
+};
+
+const readDiscoveredAt = (database: DatabaseSync, remoteFileId: string): number => {
+  const row = database
+    .prepare(`SELECT discovered_at FROM ${TABLE_NAME} WHERE remote_file_id = ?`)
+    .get(remoteFileId) as { discovered_at: number };
+  return row.discovered_at;
+};
+
+describe('cloud asset known remote ids for a device and month', () => {
+  let database: DatabaseSync;
+
+  beforeEach(() => {
+    database = new DatabaseSync(':memory:');
+    database.exec(statements.createTable);
+  });
+
+  afterEach(() => {
+    database.close();
+  });
+
+  test('when a row was confirmed by a real listing, then it is included', () => {
+    upsertRow(database, { remoteFileId: 'confirmed', discoveredAt: DISCOVERED_AT, uploadedAt: CYCLE_STARTED_AT });
+
+    expect(readRemoteIds(database)).toEqual(['confirmed']);
+  });
+
+  test('when an unconfirmed row was uploaded before the cycle started, then it is included', () => {
+    upsertRow(database, {
+      remoteFileId: 'old-unconfirmed',
+      discoveredAt: UNCONFIRMED_DISCOVERED_AT,
+      uploadedAt: BEFORE_CYCLE,
+    });
+
+    expect(readRemoteIds(database)).toEqual(['old-unconfirmed']);
+  });
+
+  test('when an unconfirmed row was uploaded exactly when the cycle started, then it is excluded', () => {
+    upsertRow(database, {
+      remoteFileId: 'same-time-unconfirmed',
+      discoveredAt: UNCONFIRMED_DISCOVERED_AT,
+      uploadedAt: CYCLE_STARTED_AT,
+    });
+
+    expect(readRemoteIds(database)).toEqual([]);
+  });
+
+  test('when an unconfirmed row was uploaded after the cycle started, then it is excluded', () => {
+    upsertRow(database, {
+      remoteFileId: 'new-unconfirmed',
+      discoveredAt: UNCONFIRMED_DISCOVERED_AT,
+      uploadedAt: CYCLE_STARTED_AT + ONE_SECOND_MS,
+    });
+
+    expect(readRemoteIds(database)).toEqual([]);
+  });
+
+  test('when rows belong to another device or another month, then they are excluded', () => {
+    upsertRow(database, { remoteFileId: 'mine', discoveredAt: DISCOVERED_AT, uploadedAt: BEFORE_CYCLE });
+    upsertRow(database, {
+      remoteFileId: 'other-device',
+      deviceId: OTHER_DEVICE_ID,
+      discoveredAt: DISCOVERED_AT,
+      uploadedAt: BEFORE_CYCLE,
+    });
+    upsertRow(database, {
+      remoteFileId: 'other-month',
+      folderDate: OUTSIDE_MONTH,
+      discoveredAt: DISCOVERED_AT,
+      uploadedAt: BEFORE_CYCLE,
+    });
+
+    expect(readRemoteIds(database)).toEqual(['mine']);
+  });
+});
+
+describe('cloud asset upsert and the confirmation timestamp', () => {
+  let database: DatabaseSync;
+
+  beforeEach(() => {
+    database = new DatabaseSync(':memory:');
+    database.exec(statements.createTable);
+  });
+
+  afterEach(() => {
+    database.close();
+  });
+
+  test('when an unconfirmed row is upserted with a real listing timestamp, then the timestamp is stored', () => {
+    upsertRow(database, { remoteFileId: 'row', discoveredAt: UNCONFIRMED_DISCOVERED_AT, uploadedAt: BEFORE_CYCLE });
+
+    upsertRow(database, { remoteFileId: 'row', discoveredAt: DISCOVERED_AT, uploadedAt: BEFORE_CYCLE });
+
+    expect(readDiscoveredAt(database, 'row')).toBe(DISCOVERED_AT);
+  });
+
+  test('when a confirmed row is upserted as unconfirmed, then it keeps its previous timestamp', () => {
+    upsertRow(database, { remoteFileId: 'row', discoveredAt: DISCOVERED_AT, uploadedAt: BEFORE_CYCLE });
+
+    upsertRow(database, { remoteFileId: 'row', discoveredAt: UNCONFIRMED_DISCOVERED_AT, uploadedAt: BEFORE_CYCLE });
+
+    expect(readDiscoveredAt(database, 'row')).toBe(DISCOVERED_AT);
+  });
+
+  test('when a confirmed row is upserted with a newer timestamp, then the newer one is stored', () => {
+    upsertRow(database, { remoteFileId: 'row', discoveredAt: DISCOVERED_AT, uploadedAt: BEFORE_CYCLE });
+
+    upsertRow(database, { remoteFileId: 'row', discoveredAt: NEWER_DISCOVERED_AT, uploadedAt: BEFORE_CYCLE });
+
+    expect(readDiscoveredAt(database, 'row')).toBe(NEWER_DISCOVERED_AT);
+  });
+});
+
+describe('cloud asset upsert statement merging', () => {
+  test('when the cloud upsert is built, then every column it updates follows exactly one known merge rule', () => {
+    const setClause = statements.upsert
+      .replace(SQL_LINE_COMMENT, '')
+      .split(SET_CLAUSE_MARKER)[1]
+      .replace(/;\s*$/, '');
+    const assignments = splitTopLevelAssignments(normalizeWhitespace(setClause).trim());
+    const expressionByColumn = new Map(
+      assignments.map((assignment) => {
+        const separatorIndex = assignment.indexOf('=');
+        return [assignment.slice(0, separatorIndex).trim(), assignment.slice(separatorIndex + 1).trim()];
+      }),
+    );
+    const mergedColumns = KEPT_COLUMNS;
+    const classifiedColumns = [...ALWAYS_OVERWRITTEN_COLUMNS, ...mergedColumns, ...SPECIAL_RULE_COLUMNS];
+
+    expect([...KEYS_KEPT_WHEN_INCOMING_IS_EMPTY].sort()).toEqual([...EXPECTED_KEPT_KEYS].sort());
+    expect(
+      KEYS_KEPT_WHEN_INCOMING_IS_EMPTY.map((key) =>
+        key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`),
+      ).sort(),
+    ).toEqual([...KEPT_COLUMNS].sort());
+    expect(expressionByColumn.size).toBe(assignments.length);
+    expect(new Set(classifiedColumns).size).toBe(classifiedColumns.length);
+    expect([...expressionByColumn.keys()].sort()).toEqual([...classifiedColumns].sort());
+    ALWAYS_OVERWRITTEN_COLUMNS.forEach((column) => {
+      expect(expressionByColumn.get(column)).toBe(`excluded.${column}`);
+    });
+    mergedColumns.forEach((column) => {
+      expect(expressionByColumn.get(column)).toBe(`COALESCE(excluded.${column}, cloud_asset.${column})`);
+    });
+  });
+});
