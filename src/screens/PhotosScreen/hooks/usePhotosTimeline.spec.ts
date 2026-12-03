@@ -197,4 +197,15 @@ describe('usePhotosTimeline', () => {
     expect(result.current.syncStatusInputs).not.toBe(previousInputs);
     expect(result.current.syncStatusInputs).toMatchObject({ remainingCount: 3, backupProgress: 0.4 });
   });
+
+  test('when nothing changes between two renders, then the timeline groups keep the same reference', () => {
+    const { result, rerender } = renderHook(() => usePhotosTimeline(null));
+    const previousGroups = result.current.timelineDateGroups;
+
+    mockUseLocalAssets.mockReturnValue({ ...mockUseLocalAssets(), syncedIds: new Set() });
+    mockUseCloudAssets.mockReturnValue({ cloudItems: [cloudItem], reloadCloud: jest.fn() });
+    rerender({});
+
+    expect(result.current.timelineDateGroups).toBe(previousGroups);
+  });
 });

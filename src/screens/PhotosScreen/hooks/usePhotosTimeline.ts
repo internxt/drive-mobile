@@ -1,11 +1,15 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useAppSelector } from 'src/store/hooks';
 import { TimelineDateGroup } from '../components/PhotosTimeline';
+import { PhotoDateGroup } from '../types';
 import {
+  createLocalGroupsCache,
   filterCloudItemsAfterDayOf,
   GroupSyncStatusInputs,
   groupAssetsByDate,
+  groupCloudItemsByDay,
   mergeCloudIntoGroups,
+  MergedDaysCache,
 } from '../utils/photoTimelineGroups';
 import { useCloudAssets } from './useCloudAssets';
 import { useLocalAssets } from './useLocalAssets';
@@ -54,10 +58,21 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
   const disabledReason = useAppSelector((state) => state.photos.disabledReason);
   const assetUploadErroredCount = useAppSelector((state) => state.photos.assetUploadErroredCount);
 
+  const localGroupsCacheRef = useRef(createLocalGroupsCache());
+  const mergedDaysCacheRef = useRef<MergedDaysCache>(new Map());
+  const previousMergedGroupsRef = useRef<PhotoDateGroup[]>([]);
+
   const localGroups = useMemo(
     () =>
       showLocalAssets
-        ? groupAssetsByDate(assets, syncedIds, burstRepresentativeIdSet, incompleteBurstIdSet, cloudDeletedIds)
+        ? groupAssetsByDate(
+            assets,
+            syncedIds,
+            burstRepresentativeIdSet,
+            incompleteBurstIdSet,
+            cloudDeletedIds,
+            localGroupsCacheRef.current,
+          )
         : [],
     [showLocalAssets, assets, syncedIds, burstRepresentativeIdSet, incompleteBurstIdSet, cloudDeletedIds],
   );
@@ -78,10 +93,20 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
     return filterCloudItemsAfterDayOf(cloudItems, oldestLoadedLocalCreationTime);
   }, [cloudItems, readyToMergeCloud, oldestLoadedLocalCreationTime]);
 
-  const mergedGroups = useMemo(
-    () => mergeCloudIntoGroups(localGroups, mergeableCloudItems),
-    [localGroups, mergeableCloudItems],
-  );
+  const cloudByDay = useMemo(() => groupCloudItemsByDay(mergeableCloudItems), [mergeableCloudItems]);
+
+  const mergedGroups = useMemo(() => {
+    const nextGroups = mergeCloudIntoGroups(localGroups, cloudByDay, mergedDaysCacheRef.current);
+    const previousGroups = previousMergedGroupsRef.current;
+    const isUnchanged =
+      nextGroups.length === previousGroups.length &&
+      nextGroups.every((group, index) => group === previousGroups[index]);
+    if (isUnchanged) {
+      return previousGroups;
+    }
+    previousMergedGroupsRef.current = nextGroups;
+    return nextGroups;
+  }, [localGroups, cloudByDay]);
 
   const timelineDateGroups = useMemo(() => mergedGroups.map((group) => ({ group })), [mergedGroups]);
 
