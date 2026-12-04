@@ -656,6 +656,18 @@ describe('photos slice', () => {
       expect(mockCloudBrowser.syncAllHistory).toHaveBeenCalledTimes(1);
     });
 
+    test('when the sync runs, then the delta skips months checked since the cycle started', async () => {
+      const startedAt = Date.now();
+      const store = makeStore();
+      store.dispatch(photosSlice.actions.setState({ enabled: true }));
+
+      await store.dispatch(runFullCloudHistorySyncThunk());
+
+      const { skipMonthsCheckedSince } = mockCloudBrowser.syncDeltaChanges.mock.calls[0][0];
+      expect(skipMonthsCheckedSince).toBeGreaterThanOrEqual(startedAt);
+      expect(skipMonthsCheckedSince).toBeLessThanOrEqual(Date.now());
+    });
+
     test('when the cloud history reports a fetched month, then the revision counter advances for each call', async () => {
       mockCloudBrowser.syncAllHistory.mockImplementationOnce(async ({ onMonthFetched }) => {
         onMonthFetched?.();

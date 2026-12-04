@@ -1450,11 +1450,12 @@ describe('photosLocalDB month and day folder tracking', () => {
       month: 9,
       monthFolderUuid: 'month-uuid',
       fullySyncedAt: 1788350000000,
+      lastServerUpdatedAt: 1788340000000,
     });
 
     const [, stmt, params] = mockSqlite.executeSql.mock.calls[0];
     expect(stmt).toContain('last_full_sync_at');
-    expect(params).toEqual(['device-1', 2026, 9, 'month-uuid', 1788350000000]);
+    expect(params).toEqual(['device-1', 2026, 9, 'month-uuid', 1788340000000, 1788350000000, 1788350000000]);
   });
 
   test('when a month has never been fully synced, then it has no timestamp', async () => {

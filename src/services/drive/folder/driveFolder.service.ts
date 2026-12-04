@@ -44,6 +44,9 @@ const getFoldersSortQuery = (sortMode: SortMode): SortQuery =>
 /** Max `folderUuids` the delta endpoint accepts per call — the most days a month can have. */
 export const FOLDER_DELTA_MAX_FOLDER_UUIDS = 31;
 
+/** Largest page the delta endpoint accepts. */
+export const DELTA_PAGE_LIMIT = 1000;
+
 export interface FolderDeltaChangesParams {
   /** Day-folder uuids to ask changes for. At most `FOLDER_DELTA_MAX_FOLDER_UUIDS`. */
   folderUuids: string[];

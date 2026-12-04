@@ -3,7 +3,11 @@ import { DriveFileData } from '@internxt-mobile/types/drive/file';
 import { FetchPaginatedFolder } from '@internxt-mobile/types/drive/folder';
 import { Thumbnail } from '@internxt/sdk/dist/drive/storage/types';
 import { logger } from 'src/services/common';
-import { driveFolderService, FOLDER_DELTA_MAX_FOLDER_UUIDS } from 'src/services/drive/folder/driveFolder.service';
+import {
+  DELTA_PAGE_LIMIT,
+  driveFolderService,
+  FOLDER_DELTA_MAX_FOLDER_UUIDS,
+} from 'src/services/drive/folder/driveFolder.service';
 import { buildBurstBaseSet, linkBurst } from './burst/BurstCloudLinker';
 import { isBurstMemberPlainName } from './burst/burst.constants';
 import { PhotosDatabaseClosedError } from './errors';
@@ -29,6 +33,7 @@ import { photosDeviceService } from './photosDeviceService';
 const HOUR_MS = 60 * 60 * 1000;
 const CACHE_TTL_MS = 24 * HOUR_MS;
 const PAGE_SIZE = 50;
+const DELTA_FULL_LISTING_SINCE = new Date(0).toISOString();
 const REMOVED_FROM_DRIVE_STATUSES: AssetSyncStatus[] = ['deleted', 'cloud_deleted'];
 const MIN_MONTH_NUMBER = 1;
 const MAX_MONTH_NUMBER = 12;
@@ -126,6 +131,14 @@ interface MonthStructureRefresh {
 const formatStatusBreakdown = (deletedByStatus: Record<string, number>): string => {
   const parts = Object.entries(deletedByStatus).map(([status, count]) => `${count} ${status}`);
   return parts.length > 0 ? `: ${parts.join(', ')}` : '';
+};
+
+const getNewestUpdatedAt = (files: DriveFileData[]): number | null => {
+  const newest = files.reduce(
+    (current, file) => Math.max(current, file.updatedAt ? new Date(file.updatedAt).getTime() : 0),
+    0,
+  );
+  return newest > 0 ? newest : null;
 };
 
 const isDeletedStatus = (status: string | undefined | null): boolean => {
@@ -290,9 +303,20 @@ const buildRecentMonthKeys = (now: Date): Set<string> => {
  * The TTL is measured against `lastDeltaCheckAt`, never `lastServerUpdatedAt`: the latter is a
  * Drive timestamp, so an old month would always look overdue and the TTL would throttle nothing.
  */
-const selectMonthsToCheck = (months: PhotoMonthSyncEntry[], now: Date): PhotoMonthSyncEntry[] => {
+const selectMonthsToCheck = (
+  months: PhotoMonthSyncEntry[],
+  now: Date,
+  skipMonthsCheckedSince?: number,
+): PhotoMonthSyncEntry[] => {
   const recentKeys = buildRecentMonthKeys(now);
   return months.filter((month) => {
+    if (
+      skipMonthsCheckedSince !== undefined &&
+      month.lastDeltaCheckAt !== null &&
+      month.lastDeltaCheckAt >= skipMonthsCheckedSince
+    ) {
+      return false;
+    }
     if (recentKeys.has(monthKey(month.year, month.month))) return true;
     if (month.lastDeltaCheckAt === null) return true;
     return now.getTime() - month.lastDeltaCheckAt >= OLDER_MONTH_DELTA_TTL_MS;
@@ -803,17 +827,26 @@ class PhotoCloudBrowserService {
    * @param options.currentDeviceId - This device's own folder uuid, or undefined if unknown.
    * @param options.isCancelled - Polled between months to abort early.
    * @param options.onMonthFetched - Called once per month that changed anything.
+   * @param options.skipMonthsCheckedSince - Months whose last delta check is at or after this time are skipped.
    */
   async syncDeltaChanges(options: {
     currentDeviceId: string | undefined;
     isCancelled?: () => boolean;
     onMonthFetched?: () => void;
+    skipMonthsCheckedSince?: number;
   }): Promise<void> {
     const devices = await this.listDeviceFolders();
     const knownMonths = await this.listKnownMonths(devices);
-    const monthsToCheck = selectMonthsToCheck(knownMonths, new Date()).sort(
+    const monthsToCheck = selectMonthsToCheck(knownMonths, new Date(), options.skipMonthsCheckedSince).sort(
       byOwnDeviceThenNewest(options.currentDeviceId),
     );
+    const skippedMonthsCount =
+      options.skipMonthsCheckedSince === undefined
+        ? 0
+        : selectMonthsToCheck(knownMonths, new Date()).length - monthsToCheck.length;
+    if (skippedMonthsCount > 0) {
+      logger.info(`[CloudDelta] Skipped ${skippedMonthsCount} month(s) already checked in this pass`);
+    }
 
     if (monthsToCheck.length === 0) {
       logger.info('[CloudDelta] No month is due a check');
@@ -957,21 +990,23 @@ class PhotoCloudBrowserService {
     const since = Math.max(0, (lastServerUpdatedAt ?? 0) - DELTA_OVERLAP_MS);
 
     const knownFiles = await this.fetchDeltaFilesSince(knownDayFolderUuids, new Date(since).toISOString());
-    const addedFiles = await this.fetchDeltaFilesSince(addedDayFolderUuids, undefined);
+    const addedFiles = await this.fetchDeltaFilesSince(addedDayFolderUuids, DELTA_FULL_LISTING_SINCE);
     return [...knownFiles, ...addedFiles];
   }
 
-  private async fetchDeltaFilesSince(
-    dayFolderUuids: string[],
-    updatedAt: string | undefined,
-  ): Promise<DriveFileData[]> {
+  private async fetchDeltaFilesSince(dayFolderUuids: string[], updatedAt: string): Promise<DriveFileData[]> {
     const files: DriveFileData[] = [];
 
     for (let i = 0; i < dayFolderUuids.length; i += FOLDER_DELTA_MAX_FOLDER_UUIDS) {
       const folderUuids = dayFolderUuids.slice(i, i + FOLDER_DELTA_MAX_FOLDER_UUIDS);
       let cursor: string | undefined;
       do {
-        const page = await this.folderService.getFolderDeltaChanges({ folderUuids, updatedAt, cursor });
+        const page = await this.folderService.getFolderDeltaChanges({
+          folderUuids,
+          updatedAt,
+          cursor,
+          limit: DELTA_PAGE_LIMIT,
+        });
         files.push(...page.files);
         cursor = page.nextCursor ?? undefined;
       } while (cursor);
@@ -1154,10 +1189,24 @@ class PhotoCloudBrowserService {
     }
 
     const dayFolders = await this.listAllFolders(monthFolderUuid);
+    const monthFiles = await this.fetchDeltaFilesSince(
+      dayFolders.map((dayFolder) => dayFolder.uuid),
+      DELTA_FULL_LISTING_SINCE,
+    );
+    const filesByDayFolderUuid = new Map<string, DriveFileData[]>();
+    for (const file of monthFiles) {
+      const filesInDayFolder = filesByDayFolderUuid.get(file.folderUuid);
+      if (filesInDayFolder) {
+        filesInDayFolder.push(file);
+      } else {
+        filesByDayFolderUuid.set(file.folderUuid, [file]);
+      }
+    }
     const now = Date.now();
     let count = 0;
     const foundIds = new Set<string>();
     const dayFolderEntries: PhotoDayFolderEntry[] = [];
+    const monthEntries: CloudAssetEntry[] = [];
 
     for (const dayFolder of dayFolders) {
       const day = Number.parseInt(dayFolder.plainName, 10);
@@ -1171,7 +1220,7 @@ class PhotoCloudBrowserService {
         day: resolvedDay,
       });
 
-      const files = await this.listFilesWithThumbnails(dayFolder.uuid);
+      const files = filesByDayFolderUuid.get(dayFolder.uuid) ?? [];
       const existingFiles = files.filter((f) => !f.status || f.status.toLowerCase() === 'exists');
 
       const plainNameIndex = this.buildPlainNameIndex(existingFiles);
@@ -1190,12 +1239,20 @@ class PhotoCloudBrowserService {
       for (const entry of entries) {
         foundIds.add(entry.remoteFileId);
         count++;
+        monthEntries.push(entry);
       }
-      await this.localDB.upsertCloudAssets(entries);
     }
 
+    await this.localDB.upsertCloudAssets(monthEntries);
     await this.localDB.upsertDayFolders(dayFolderEntries);
-    await this.localDB.markMonthFullySynced({ deviceId, year, month, monthFolderUuid, fullySyncedAt: now });
+    await this.localDB.markMonthFullySynced({
+      deviceId,
+      year,
+      month,
+      monthFolderUuid,
+      fullySyncedAt: now,
+      lastServerUpdatedAt: getNewestUpdatedAt(monthFiles),
+    });
 
     await this.reconcileCloudDeletions({ deviceId, year, month, foundIds, currentDeviceId, cycleStartedAt });
 
@@ -1602,12 +1659,6 @@ class PhotoCloudBrowserService {
   private async listAllFolders(parentUuid: string): Promise<FetchPaginatedFolder[]> {
     return fetchAllPages((offset) =>
       this.folderService.getFolderFolders(parentUuid, offset, PAGE_SIZE).then((r) => r.folders),
-    );
-  }
-
-  private async listFilesWithThumbnails(folderUuid: string): Promise<DriveFileData[]> {
-    return fetchAllPages((offset) =>
-      this.folderService.getFolderContentByUuid(folderUuid, offset, PAGE_SIZE).then((content) => content.files),
     );
   }
 }

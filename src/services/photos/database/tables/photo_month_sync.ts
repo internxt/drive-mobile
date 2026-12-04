@@ -56,23 +56,26 @@ const statements = {
     UPDATE ${TABLE_NAME} SET last_delta_check_at = ? WHERE device_id = ? AND year = ? AND month = ?;
   `,
 
-  /** Records a full sync of the month, creating the row if it reached the month before discovery did. */
+  /**
+   * Records a full sync of the month, creating the row if it reached the month before discovery did.
+   * A full read also counts as a delta check. The cursor never moves back: with the same folder, the
+   * stored value stays when the new one is older or missing.
+   */
   markFullySynced: `
     INSERT INTO ${TABLE_NAME} (device_id, year, month, month_folder_uuid, last_server_updated_at, last_delta_check_at, last_full_sync_at)
-    VALUES (?, ?, ?, ?, NULL, NULL, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(device_id, year, month) DO UPDATE SET
-      month_folder_uuid      = excluded.month_folder_uuid,
-      last_full_sync_at      = excluded.last_full_sync_at,
       last_server_updated_at = CASE
                                  WHEN ${TABLE_NAME}.month_folder_uuid = excluded.month_folder_uuid
+                                   AND ${TABLE_NAME}.last_server_updated_at IS NOT NULL
+                                   AND (excluded.last_server_updated_at IS NULL
+                                     OR excluded.last_server_updated_at < ${TABLE_NAME}.last_server_updated_at)
                                    THEN ${TABLE_NAME}.last_server_updated_at
-                                 ELSE NULL
+                                 ELSE excluded.last_server_updated_at
                                END,
-      last_delta_check_at    = CASE
-                                 WHEN ${TABLE_NAME}.month_folder_uuid = excluded.month_folder_uuid
-                                   THEN ${TABLE_NAME}.last_delta_check_at
-                                 ELSE NULL
-                               END;
+      month_folder_uuid      = excluded.month_folder_uuid,
+      last_delta_check_at    = excluded.last_delta_check_at,
+      last_full_sync_at      = excluded.last_full_sync_at;
   `,
 
   getLastFullSyncAt: `
