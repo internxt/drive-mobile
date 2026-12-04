@@ -772,9 +772,8 @@ class PhotosLocalDB {
 
   // --- cloud_asset methods ---
 
-  async upsertCloudAsset(entry: CloudAssetEntry): Promise<void> {
-    this.ensureOpen();
-    await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.upsert, [
+  private buildCloudAssetUpsertParams(entry: CloudAssetEntry): (string | number | null)[] {
+    return [
       entry.remoteFileId,
       entry.deviceId,
       entry.folderDate,
@@ -802,7 +801,25 @@ class PhotosLocalDB {
       entry.burstGroupId ?? null,
       entry.uploadedAt,
       entry.isFavorite ? 1 : 0,
-    ]);
+    ];
+  }
+
+  async upsertCloudAsset(entry: CloudAssetEntry): Promise<void> {
+    this.ensureOpen();
+    await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.upsert, this.buildCloudAssetUpsertParams(entry));
+  }
+
+  /** Upserts cloud assets in bulk (see `SqliteService.executeBulk`). */
+  async upsertCloudAssets(entries: CloudAssetEntry[]): Promise<void> {
+    this.ensureOpen();
+    if (entries.length === 0) {
+      return;
+    }
+    await sqliteService.executeBulk(
+      DB_NAME,
+      cloudAssetTable.statements.upsert,
+      entries.map((entry) => this.buildCloudAssetUpsertParams(entry)),
+    );
   }
 
   async getCloudAssetById(remoteFileId: string): Promise<CloudAssetEntry | null> {

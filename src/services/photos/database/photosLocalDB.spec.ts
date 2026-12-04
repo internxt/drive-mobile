@@ -652,6 +652,44 @@ describe('photosLocalDB cloud asset methods', () => {
     ]);
   });
 
+  test('when several cloud assets are saved at once, then they are written in a single bulk operation with the same statement as one by one', async () => {
+    const baseEntry = {
+      deviceId: 'device-1',
+      folderDate: 1718000000000,
+      fileSize: null,
+      fileId: null,
+      thumbnailPath: null,
+      thumbnailBucketId: null,
+      thumbnailBucketFile: null,
+      thumbnailType: null,
+      discoveredAt: 1718100000000,
+      uploadedAt: 1718200000000,
+      isFavorite: false,
+    };
+    const firstEntry = { ...baseEntry, remoteFileId: 'remote-1', fileName: 'first.jpg' };
+    const secondEntry = { ...baseEntry, remoteFileId: 'remote-2', fileName: 'second.jpg' };
+
+    await photosLocalDB.upsertCloudAssets([firstEntry, secondEntry]);
+    await photosLocalDB.upsertCloudAsset(firstEntry);
+
+    expect(mockSqlite.executeBulk).toHaveBeenCalledTimes(1);
+    const [dbName, bulkStatement, paramsList] = mockSqlite.executeBulk.mock.calls[0];
+    const [, singleStatement, singleParams] = mockSqlite.executeSql.mock.calls[0];
+    expect(dbName).toBe('photos_sync.db');
+    expect(bulkStatement).toBe(cloudAssetTable.statements.upsert);
+    expect(singleStatement).toBe(bulkStatement);
+    expect(paramsList).toHaveLength(2);
+    expect(paramsList[0]).toEqual(singleParams);
+    expect(paramsList[1][0]).toBe('remote-2');
+  });
+
+  test('when no cloud assets are given, then nothing is written', async () => {
+    await photosLocalDB.upsertCloudAssets([]);
+
+    expect(mockSqlite.executeBulk).not.toHaveBeenCalled();
+    expect(mockSqlite.executeSql).not.toHaveBeenCalled();
+  });
+
   test('when a cloud asset is upserted, then all its fields are passed to the database', async () => {
     await photosLocalDB.upsertCloudAsset({
       remoteFileId: 'remote-1',
