@@ -1,4 +1,5 @@
 import type { CloudAssetEntry } from '../photosLocalDB';
+import assetSyncTable from './asset_sync';
 
 const TABLE_NAME = 'cloud_asset';
 
@@ -189,6 +190,14 @@ const statements = {
     UPDATE ${TABLE_NAME}
     SET thumbnail_bucket_id = ?, thumbnail_bucket_file = ?, thumbnail_type = ?, thumbnail_path = ?
     WHERE remote_file_id = ?;
+  `,
+
+  linkPairedVideoByAssetId: `
+    UPDATE ${TABLE_NAME}
+    SET is_live_photo = 1, live_photo_role = 'photo', paired_remote_file_id = ?
+    WHERE remote_file_id = (
+      SELECT remote_file_id FROM ${assetSyncTable.TABLE_NAME} WHERE asset_id = ? AND paired_video_remote_file_id = ?
+    );
   `,
 
   delete: `DELETE FROM ${TABLE_NAME} WHERE remote_file_id = ?;`,
