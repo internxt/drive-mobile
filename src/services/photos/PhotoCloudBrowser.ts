@@ -1079,9 +1079,7 @@ class PhotoCloudBrowserService {
     const { deviceId, year, month: monthNumber } = month;
 
     await this.evictStaleThumbnailCacheFiles(entries);
-    for (const entry of entries) {
-      await this.localDB.upsertCloudAsset(entry);
-    }
+    await this.localDB.upsertCloudAssets(entries);
 
     for (const file of deleted) {
       await this.localDB.markCloudDeleted(file.uuid);
@@ -1192,8 +1190,8 @@ class PhotoCloudBrowserService {
       for (const entry of entries) {
         foundIds.add(entry.remoteFileId);
         count++;
-        await this.localDB.upsertCloudAsset(entry);
       }
+      await this.localDB.upsertCloudAssets(entries);
     }
 
     await this.localDB.upsertDayFolders(dayFolderEntries);

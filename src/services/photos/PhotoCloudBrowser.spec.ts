@@ -26,6 +26,7 @@ jest.mock('./database/photosLocalDB', () => ({
     getMonthLastFullSyncAt: jest.fn(),
     markMonthFullySynced: jest.fn().mockResolvedValue(undefined),
     upsertCloudAsset: jest.fn(),
+    upsertCloudAssets: jest.fn(),
     getCloudAssetRemoteIdsByDeviceAndMonth: jest.fn(),
     getSyncedRemoteIdsByCreationMonth: jest.fn(),
     getCloudDeletedRemoteIdsByCreationMonth: jest.fn().mockResolvedValue(new Set()),
@@ -94,8 +95,8 @@ const setupMonthFetch = (...files: unknown[]) => {
 };
 
 const upsertedEntry = (remoteFileId: string) =>
-  mockPhotosLocalDB.upsertCloudAsset.mock.calls
-    .map(([entry]) => entry)
+  mockPhotosLocalDB.upsertCloudAssets.mock.calls
+    .flatMap(([entries]) => entries)
     .find((entry) => entry.remoteFileId === remoteFileId);
 
 const fetchJune2024 = () =>
@@ -124,6 +125,7 @@ afterEach(async () => {
 beforeEach(() => {
   jest.clearAllMocks();
   mockPhotosLocalDB.upsertCloudAsset.mockResolvedValue(undefined);
+  mockPhotosLocalDB.upsertCloudAssets.mockResolvedValue(undefined);
   mockPhotosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth.mockResolvedValue(new Set());
   mockPhotosLocalDB.getSyncedRemoteIdsByCreationMonth.mockResolvedValue(new Set());
   mockPhotosLocalDB.getCloudDeletedRemoteIdsByCreationMonth.mockResolvedValue(new Set());
@@ -712,16 +714,18 @@ describe('PhotoCloudBrowser.fetchMonth', () => {
       month: 6,
     });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(1);
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({
-        remoteFileId: 'file-uuid',
-        deviceId: 'd1-uuid',
-        fileName: 'IMG_20240615_120000.jpg',
-        thumbnailBucketId: 'bucket-1',
-        thumbnailBucketFile: 'file-1',
-        thumbnailType: 'jpg',
-      }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledTimes(1);
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          remoteFileId: 'file-uuid',
+          deviceId: 'd1-uuid',
+          fileName: 'IMG_20240615_120000.jpg',
+          thumbnailBucketId: 'bucket-1',
+          thumbnailBucketFile: 'file-1',
+          thumbnailType: 'jpg',
+        }),
+      ]),
     );
   });
 
@@ -751,7 +755,7 @@ describe('PhotoCloudBrowser.fetchMonth', () => {
       month: 6,
     });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.upsertCloudAssets).not.toHaveBeenCalled();
   });
 
   test('when a cloud file has several thumbnails, then the most recently created one is used', async () => {
@@ -765,8 +769,8 @@ describe('PhotoCloudBrowser.fetchMonth', () => {
 
     await photoCloudBrowser.fetchMonth({ deviceId: 'd1-uuid', deviceFolderUuid: 'd1-uuid', year: 2024, month: 6 });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ thumbnailBucketFile: 'new-thumb' }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ thumbnailBucketFile: 'new-thumb' })]),
     );
   });
 
@@ -781,8 +785,8 @@ describe('PhotoCloudBrowser.fetchMonth', () => {
 
     await photoCloudBrowser.fetchMonth({ deviceId: 'd1-uuid', deviceFolderUuid: 'd1-uuid', year: 2024, month: 6 });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ thumbnailBucketFile: 'thumb-9' }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ thumbnailBucketFile: 'thumb-9' })]),
     );
   });
 
@@ -792,8 +796,10 @@ describe('PhotoCloudBrowser.fetchMonth', () => {
 
     await photoCloudBrowser.fetchMonth({ deviceId: 'd1-uuid', deviceFolderUuid: 'd1-uuid', year: 2024, month: 6 });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ thumbnailBucketId: null, thumbnailBucketFile: null, thumbnailType: null }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ thumbnailBucketId: null, thumbnailBucketFile: null, thumbnailType: null }),
+      ]),
     );
   });
 
@@ -853,7 +859,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.upsertCloudAssets).not.toHaveBeenCalled();
     expect(mockPhotosLocalDB.getMonthLastFullSyncAt).not.toHaveBeenCalled();
   });
 
@@ -874,7 +880,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(2);
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledTimes(2);
   });
 
   test('when the database closes during a full sync, then the remaining months are not processed and no warning is logged', async () => {
@@ -890,7 +896,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
     mockFolderService.getFolderContentByUuid.mockResolvedValue({
       files: [makeFile('file-uuid', 'photo.jpg')],
     } as never);
-    mockPhotosLocalDB.upsertCloudAsset.mockRejectedValue(new PhotosDatabaseClosedError());
+    mockPhotosLocalDB.upsertCloudAssets.mockRejectedValue(new PhotosDatabaseClosedError());
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
@@ -960,7 +966,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
     await photoCloudBrowser.syncAllHistory({ isCancelled: () => true, currentDeviceId: undefined });
 
     expect(mockPhotosLocalDB.getMonthLastFullSyncAt).not.toHaveBeenCalled();
-    expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.upsertCloudAssets).not.toHaveBeenCalled();
   });
 
   test('when a discovered month is still within TTL, then it is skipped without listing day folders', async () => {
@@ -980,7 +986,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(1);
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledTimes(1);
     expect(mockFolderService.getFolderFolders).toHaveBeenCalledTimes(3);
   });
 
@@ -1019,7 +1025,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
 
     await photoCloudBrowser.syncAllHistory({ force: true, currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(1);
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledTimes(1);
   });
 
   test('when a month fetch finds a previously known file missing from the cloud, then it is marked as deleted from the cloud', async () => {
@@ -1426,7 +1432,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(2);
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledTimes(2);
     expect(mockPhotosLocalDB.resetSyncedToPending).not.toHaveBeenCalled();
   });
 });
@@ -1624,7 +1630,7 @@ describe('PhotoCloudBrowser delta sync', () => {
     const report = await photoCloudBrowser.syncMonthChanges(thisMonth);
 
     expect(report?.entries).toEqual([]);
-    expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith([]);
     expect(mockPhotosLocalDB.markCloudDeleted).not.toHaveBeenCalled();
   });
 
@@ -2057,8 +2063,8 @@ describe('PhotoCloudBrowser full sync resilience', () => {
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ remoteFileId: 'file-july' }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ remoteFileId: 'file-july' })]),
     );
   });
 
@@ -2134,8 +2140,8 @@ describe('PhotoCloudBrowser full sync freshness', () => {
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ remoteFileId: 'file-uuid' }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ remoteFileId: 'file-uuid' })]),
     );
   });
 
@@ -2156,8 +2162,8 @@ describe('PhotoCloudBrowser full sync freshness', () => {
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ remoteFileId: 'file-uuid' }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ remoteFileId: 'file-uuid' })]),
     );
   });
 
@@ -2168,7 +2174,7 @@ describe('PhotoCloudBrowser full sync freshness', () => {
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.upsertCloudAssets).not.toHaveBeenCalled();
   });
 
   test('when a month has gone a month without the delta reaching it, then the full sync reads it again', async () => {
@@ -2179,8 +2185,8 @@ describe('PhotoCloudBrowser full sync freshness', () => {
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ remoteFileId: 'file-uuid' }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ remoteFileId: 'file-uuid' })]),
     );
   });
 
@@ -2191,8 +2197,8 @@ describe('PhotoCloudBrowser full sync freshness', () => {
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined, force: true });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ remoteFileId: 'file-uuid' }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ remoteFileId: 'file-uuid' })]),
     );
   });
 });
@@ -2225,8 +2231,8 @@ describe('PhotoCloudBrowser delta writes', () => {
 
     await photoCloudBrowser.syncMonthChanges(thisMonth);
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ remoteFileId: 'file-1' }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ remoteFileId: 'file-1' })]),
     );
   });
 
@@ -2311,7 +2317,7 @@ describe('PhotoCloudBrowser delta writes', () => {
 
     await photoCloudBrowser.syncMonthChanges(thisMonth);
 
-    const [entry] = mockPhotosLocalDB.upsertCloudAsset.mock.calls[0];
+    const [[entry]] = mockPhotosLocalDB.upsertCloudAssets.mock.calls[0];
     expect(entry.discoveredAt).toBeGreaterThan(0);
   });
 
@@ -2335,8 +2341,8 @@ describe('PhotoCloudBrowser delta writes', () => {
         nextCursor: null,
       });
       await photoCloudBrowser.syncMonthChanges(thisMonth);
-      const [entry] = mockPhotosLocalDB.upsertCloudAsset.mock.calls[0];
-      mockPhotosLocalDB.upsertCloudAsset.mockClear();
+      const [[entry]] = mockPhotosLocalDB.upsertCloudAssets.mock.calls[0];
+      mockPhotosLocalDB.upsertCloudAssets.mockClear();
       mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({
         files: [makeDeltaFile('file-1', 'IMG_0001')],
         nextCursor: null,
@@ -2350,7 +2356,7 @@ describe('PhotoCloudBrowser delta writes', () => {
 
       const { notificationCount } = await runDeltaCycle();
 
-      expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+      expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith([]);
       expect(notificationCount).toBe(0);
     });
 
@@ -2362,7 +2368,7 @@ describe('PhotoCloudBrowser delta writes', () => {
 
       await photoCloudBrowser.syncMonthChanges(thisMonth, true);
 
-      expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+      expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith([]);
       expect(mockPhotosLocalDB.revertCloudDeleted).toHaveBeenCalledWith(['file-1']);
     });
 
@@ -2388,7 +2394,7 @@ describe('PhotoCloudBrowser delta writes', () => {
 
       await runDeltaCycle();
 
-      expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+      expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith([]);
     });
 
     test('when a cycle brings a photo that lost the video it was paired with, then it is written', async () => {
@@ -2399,7 +2405,9 @@ describe('PhotoCloudBrowser delta writes', () => {
 
       await runDeltaCycle();
 
-      expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(1);
+      expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith([
+        expect.objectContaining({ remoteFileId: 'file-1' }),
+      ]);
     });
 
     test('when a cycle brings a photo that is still provisional in the index, then it is written to confirm it', async () => {
@@ -2408,7 +2416,9 @@ describe('PhotoCloudBrowser delta writes', () => {
 
       await runDeltaCycle();
 
-      expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(1);
+      expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith([
+        expect.objectContaining({ remoteFileId: 'file-1' }),
+      ]);
     });
 
     test('when a cycle brings a photo that changed since it was stored, then it is written and the timeline is notified once', async () => {
@@ -2419,7 +2429,9 @@ describe('PhotoCloudBrowser delta writes', () => {
 
       const { notificationCount } = await runDeltaCycle();
 
-      expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(1);
+      expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith([
+        expect.objectContaining({ remoteFileId: 'file-1' }),
+      ]);
       expect(notificationCount).toBe(1);
     });
 
