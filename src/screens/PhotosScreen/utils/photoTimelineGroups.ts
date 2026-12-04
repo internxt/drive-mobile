@@ -16,18 +16,30 @@ export const formatVideoDuration = (seconds: number): string => {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 };
 
-export const getDateLabel = (date: Date, now: Date): string => {
-  const todayDateString = now.toDateString();
-  const yesterDateString = new Date(now.getTime() - MS_PER_DAY).toDateString();
+const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short' });
+const FULL_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
 
-  if (date.toDateString() === todayDateString) return 'Today';
-  if (date.toDateString() === yesterDateString) return 'Yesterday';
+export const getYesterdayDateString = (now: Date): string => new Date(now.getTime() - MS_PER_DAY).toDateString();
 
-  if (date.getFullYear() === now.getFullYear()) {
-    return date.toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
+export const getDateLabel = (
+  date: Date,
+  now: Date,
+  todayDateString: string = now.toDateString(),
+  yesterdayDateString: string = getYesterdayDateString(now),
+  dateString: string = date.toDateString(),
+): string => {
+  if (dateString === todayDateString) {
+    return 'Today';
+  }
+  if (dateString === yesterdayDateString) {
+    return 'Yesterday';
   }
 
-  return date.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
+  if (date.getFullYear() === now.getFullYear()) {
+    return SHORT_DATE_FORMATTER.format(date);
+  }
+
+  return FULL_DATE_FORMATTER.format(date);
 };
 
 const getBackupState = (
@@ -93,6 +105,8 @@ export const groupAssetsByDate = (
   cache?: LocalGroupsCache,
 ): PhotoDateGroup[] => {
   const now = new Date();
+  const todayDateString = now.toDateString();
+  const yesterdayDateString = getYesterdayDateString(now);
   const groupMap = new Map<string, { label: string; photos: PhotoItem[] }>();
   const nextItemsByAsset = new WeakMap<MediaLibrary.Asset, PhotoItem>();
 
@@ -102,7 +116,7 @@ export const groupAssetsByDate = (
 
     let group = groupMap.get(groupKey);
     if (!group) {
-      group = { label: getDateLabel(date, now), photos: [] };
+      group = { label: getDateLabel(date, now, todayDateString, yesterdayDateString, groupKey), photos: [] };
       groupMap.set(groupKey, group);
     }
 
@@ -271,6 +285,8 @@ export const mergeCloudIntoGroups = (
   }
 
   const now = new Date();
+  const todayDateString = now.toDateString();
+  const yesterdayDateString = getYesterdayDateString(now);
   const nextDays: MergedDaysCache = new Map();
 
   const resolveDay = (
@@ -306,7 +322,7 @@ export const mergeCloudIntoGroups = (
     if (processedKeys.has(key)) {
       continue;
     }
-    const label = getDateLabel(new Date(key), now);
+    const label = getDateLabel(new Date(key), now, todayDateString, yesterdayDateString, key);
     result.push(resolveDay(key, undefined, photos, label, () => sortByRealTimeDesc(photos)));
   }
 
