@@ -1972,7 +1972,7 @@ describe('photos slice', () => {
         expect(mockRetryIncompleteLivePhotos).not.toHaveBeenCalled();
       });
 
-      test('when a retried video is uploaded, then the cached copies of the older video are deleted and its month is reloaded from the cloud', async () => {
+      test('when a retried video is uploaded, then the cached copies of the older video are deleted and its month is not reloaded from the cloud', async () => {
         mockPhotosLocalDB.getIncompleteLivePhotos
           .mockResolvedValueOnce([{ assetId: 'live-1' }] as never)
           .mockResolvedValue([] as never);
@@ -1985,10 +1985,10 @@ describe('photos slice', () => {
 
         expect(mockEvictCachedPairedVideo).toHaveBeenCalledTimes(1);
         expect(mockEvictCachedPairedVideo).toHaveBeenCalledWith('old-video-uuid');
-        expect(mockCloudBrowser.queueMonthBackfill).toHaveBeenCalledWith('device-1', 1000, expect.any(String));
+        expect(mockCloudBrowser.queueMonthBackfill).not.toHaveBeenCalled();
       });
 
-      test('when a retried video is uploaded for a Live Photo that had no video, then nothing is deleted from the cache and its month is reloaded', async () => {
+      test('when a retried video is uploaded for a Live Photo that had no video, then nothing is deleted from the cache and its month is not reloaded', async () => {
         mockPhotosLocalDB.getIncompleteLivePhotos
           .mockResolvedValueOnce([{ assetId: 'live-1' }] as never)
           .mockResolvedValue([] as never);
@@ -2000,7 +2000,7 @@ describe('photos slice', () => {
         await makeUploadReadyStore().dispatch(runUploadThunk());
 
         expect(mockEvictCachedPairedVideo).not.toHaveBeenCalled();
-        expect(mockCloudBrowser.queueMonthBackfill).toHaveBeenCalledWith('device-1', 1000, expect.any(String));
+        expect(mockCloudBrowser.queueMonthBackfill).not.toHaveBeenCalled();
       });
 
       test('when retrying the Live Photo videos fails unexpectedly, then the backup cycle still finishes and uploads the manifest', async () => {
@@ -2361,7 +2361,7 @@ describe('completing the sync of a Live Photo whose video could not be uploaded'
     );
   });
 
-  test('when the video of an edited Live Photo is replaced in Drive, then its cached copy is deleted and its month is reloaded from the cloud', async () => {
+  test('when the video of an edited Live Photo is replaced in Drive, then its cached copy is deleted and its month is not reloaded from the cloud', async () => {
     mockPhotosLocalDB.getStatus.mockResolvedValueOnce(makeLivePhotoSyncEntry({ creationTime: 1000 }));
 
     await completeSyncForAsset(
@@ -2372,7 +2372,7 @@ describe('completing the sync of a Live Photo whose video could not be uploaded'
     );
 
     expect(mockEvictCachedPairedVideo).toHaveBeenCalledWith('video-remote-1');
-    expect(mockCloudBrowser.queueMonthBackfill).toHaveBeenCalledWith('device-1', 1000, expect.any(String));
+    expect(mockCloudBrowser.queueMonthBackfill).not.toHaveBeenCalled();
   });
 
   test('when a Live Photo is uploaded for the first time with its video, then no cached copy is deleted', async () => {

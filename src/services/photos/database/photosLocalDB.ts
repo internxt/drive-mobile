@@ -1036,12 +1036,17 @@ class PhotosLocalDB {
 
   /**
    * Links the uploaded video to its Live Photo. Does nothing unless the row is still a backed-up Live Photo
-   * waiting for its video.
+   * waiting for its video. Also pairs the photo's cloud index row with the video.
    */
   async markPairedVideoSynced(assetId: string, pairedVideoRemoteFileId: string): Promise<void> {
     await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.markPairedVideoSynced, [
       pairedVideoRemoteFileId,
       assetId,
+    ]);
+    await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.linkPairedVideoByAssetId, [
+      pairedVideoRemoteFileId,
+      assetId,
+      pairedVideoRemoteFileId,
     ]);
   }
 

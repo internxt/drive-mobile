@@ -287,3 +287,73 @@ describe('cloud asset upsert statement merging', () => {
     });
   });
 });
+
+describe('cloud asset link of a Live Photo to its newly uploaded video', () => {
+  const ASSET_ID = 'asset-1';
+  const PHOTO_REMOTE_ID = 'photo-remote';
+  const OTHER_REMOTE_ID = 'other-remote';
+  const NEW_VIDEO_REMOTE_ID = 'video-new';
+  const OLD_VIDEO_REMOTE_ID = 'video-old';
+  const CREATE_ASSET_SYNC_TABLE =
+    'CREATE TABLE asset_sync (asset_id TEXT PRIMARY KEY, remote_file_id TEXT, paired_video_remote_file_id TEXT);';
+
+  let database: DatabaseSync;
+
+  const readLinkColumns = (remoteFileId: string) =>
+    database
+      .prepare(
+        `SELECT is_live_photo, live_photo_role, paired_remote_file_id FROM ${TABLE_NAME} WHERE remote_file_id = ?`,
+      )
+      .get(remoteFileId);
+
+  const linkVideo = () =>
+    database.prepare(statements.linkPairedVideoByAssetId).run(NEW_VIDEO_REMOTE_ID, ASSET_ID, NEW_VIDEO_REMOTE_ID);
+
+  beforeEach(() => {
+    database = new DatabaseSync(':memory:');
+    database.exec(statements.createTable);
+    database.exec(CREATE_ASSET_SYNC_TABLE);
+    upsertRow(database, { remoteFileId: PHOTO_REMOTE_ID, discoveredAt: DISCOVERED_AT, uploadedAt: CYCLE_STARTED_AT });
+    upsertRow(database, { remoteFileId: OTHER_REMOTE_ID, discoveredAt: DISCOVERED_AT, uploadedAt: CYCLE_STARTED_AT });
+  });
+
+  afterEach(() => {
+    database.close();
+  });
+
+  test('when the sync row of the Live Photo points to the new video, then its cloud row is marked as a Live Photo paired with that video', () => {
+    database.prepare('INSERT INTO asset_sync VALUES (?, ?, ?)').run(ASSET_ID, PHOTO_REMOTE_ID, NEW_VIDEO_REMOTE_ID);
+
+    linkVideo();
+
+    expect(readLinkColumns(PHOTO_REMOTE_ID)).toEqual({
+      is_live_photo: 1,
+      live_photo_role: 'photo',
+      paired_remote_file_id: NEW_VIDEO_REMOTE_ID,
+    });
+  });
+
+  test('when the sync row of the Live Photo points to a different video, then its cloud row is unchanged', () => {
+    database.prepare('INSERT INTO asset_sync VALUES (?, ?, ?)').run(ASSET_ID, PHOTO_REMOTE_ID, OLD_VIDEO_REMOTE_ID);
+
+    linkVideo();
+
+    expect(readLinkColumns(PHOTO_REMOTE_ID)).toEqual({
+      is_live_photo: 0,
+      live_photo_role: null,
+      paired_remote_file_id: null,
+    });
+  });
+
+  test('when a Live Photo is linked to its video, then the other cloud rows are untouched', () => {
+    database.prepare('INSERT INTO asset_sync VALUES (?, ?, ?)').run(ASSET_ID, PHOTO_REMOTE_ID, NEW_VIDEO_REMOTE_ID);
+
+    linkVideo();
+
+    expect(readLinkColumns(OTHER_REMOTE_ID)).toEqual({
+      is_live_photo: 0,
+      live_photo_role: null,
+      paired_remote_file_id: null,
+    });
+  });
+});
