@@ -1165,7 +1165,8 @@ class PhotosLocalDB {
    * @param params.year - Year of the month.
    * @param params.month - Month, 1-12.
    * @param params.monthFolderUuid - uuid of the month folder that was read.
-   * @param params.fullySyncedAt - When the full sync read it.
+   * @param params.fullySyncedAt - When the full sync read it; also stored as the last delta check.
+   * @param params.lastServerUpdatedAt - Newest `updatedAt` the read returned, or null if it returned none.
    */
   async markMonthFullySynced(params: {
     deviceId: string;
@@ -1173,6 +1174,7 @@ class PhotosLocalDB {
     month: number;
     monthFolderUuid: string;
     fullySyncedAt: number;
+    lastServerUpdatedAt: number | null;
   }): Promise<void> {
     this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, photoMonthSyncTable.statements.markFullySynced, [
@@ -1180,6 +1182,8 @@ class PhotosLocalDB {
       params.year,
       params.month,
       params.monthFolderUuid,
+      params.lastServerUpdatedAt,
+      params.fullySyncedAt,
       params.fullySyncedAt,
     ]);
   }

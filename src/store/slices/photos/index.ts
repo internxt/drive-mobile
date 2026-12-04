@@ -355,6 +355,7 @@ export const runFullCloudHistorySyncThunk = createAsyncThunk<void, { force?: boo
         logger.info(`[CloudDelta] Seeded ${seededDayFolders} day folder(s) from the local cloud index`);
       }
 
+      const cycleStartedAt = Date.now();
       await photoCloudBrowser.syncAllHistory({
         force,
         onMonthFetched: () => dispatch(photosSlice.actions.incrementCloudFetchRevision()),
@@ -367,6 +368,7 @@ export const runFullCloudHistorySyncThunk = createAsyncThunk<void, { force?: boo
         isCancelled: () => !getState().photos.enabled,
         currentDeviceId: getState().photos.deviceId ?? undefined,
         onMonthFetched: () => dispatch(photosSlice.actions.incrementCloudFetchRevision()),
+        skipMonthsCheckedSince: cycleStartedAt,
       });
     } catch (error) {
       if (error instanceof PhotosDatabaseClosedError) {
