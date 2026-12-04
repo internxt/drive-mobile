@@ -12,7 +12,7 @@ const makeBoundary = (overrides: Partial<GroupBoundary> = {}): GroupBoundary => 
   startIndex: 0,
   id: new Date(2024, 0, 1).toDateString(),
   label: '1 Jan 2024',
-  syncStatus: { type: 'none' },
+  group: { id: new Date(2024, 0, 1).toDateString(), label: '1 Jan 2024', photos: [] },
   ...overrides,
 });
 

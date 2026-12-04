@@ -3,7 +3,7 @@ import { useAppSelector } from 'src/store/hooks';
 import { TimelineDateGroup } from '../components/PhotosTimeline';
 import {
   filterCloudItemsAfterDayOf,
-  getGroupSyncStatus,
+  GroupSyncStatusInputs,
   groupAssetsByDate,
   mergeCloudIntoGroups,
 } from '../utils/photoTimelineGroups';
@@ -12,6 +12,7 @@ import { useLocalAssets } from './useLocalAssets';
 
 export interface PhotosTimelineResult {
   timelineDateGroups: TimelineDateGroup[];
+  syncStatusInputs: GroupSyncStatusInputs;
   isLoading: boolean;
   loadNextPage: () => void;
   reloadLocal: () => Promise<void>;
@@ -82,26 +83,23 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
     [localGroups, mergeableCloudItems],
   );
 
-  const timelineDateGroups = useMemo(() => {
+  const timelineDateGroups = useMemo(() => mergedGroups.map((group) => ({ group })), [mergedGroups]);
+
+  const syncStatusInputs = useMemo(() => {
     const sessionRemaining = Math.max(0, sessionTotalAssets - sessionUploadedAssets);
     const pausedFromColdStart = isPaused && sessionTotalAssets === 0 && sessionUploadedAssets === 0;
     const remainingCount = pausedFromColdStart ? pendingBackupAssets : sessionRemaining;
     const backupProgress = sessionTotalAssets > 0 ? sessionUploadedAssets / sessionTotalAssets : undefined;
-    return mergedGroups.map((group) => ({
-      group,
-      syncStatus: getGroupSyncStatus({
-        group,
-        syncStatus,
-        remainingCount,
-        backupProgress,
-        isFetchingCloudHistory,
-        isPaused,
-        disabledReason,
-        assetUploadErroredCount,
-      }),
-    })) as TimelineDateGroup[];
+    return {
+      syncStatus,
+      remainingCount,
+      backupProgress,
+      isFetchingCloudHistory,
+      isPaused,
+      disabledReason,
+      assetUploadErroredCount,
+    };
   }, [
-    mergedGroups,
     syncStatus,
     sessionTotalAssets,
     sessionUploadedAssets,
@@ -112,5 +110,5 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
     assetUploadErroredCount,
   ]);
 
-  return { timelineDateGroups, isLoading, loadNextPage, reloadLocal, reloadCloud };
+  return { timelineDateGroups, syncStatusInputs, isLoading, loadNextPage, reloadLocal, reloadCloud };
 };
