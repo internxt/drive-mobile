@@ -337,15 +337,6 @@ export const mergeCloudIntoGroups = (
     .map(({ group }) => group);
 };
 
-/** Keeps the cloud items whose folder date falls on a local day after the day of `timestamp`. */
-export const filterCloudItemsAfterDayOf = (cloudItems: CloudPhotoItem[], timestamp: number): CloudPhotoItem[] => {
-  const nextDayStart = new Date(timestamp);
-  nextDayStart.setHours(0, 0, 0, 0);
-  nextDayStart.setDate(nextDayStart.getDate() + 1);
-  const nextDayStartTime = nextDayStart.getTime();
-  return cloudItems.filter((item) => item.folderDate >= nextDayStartTime);
-};
-
 /**
  * Removes from `groups` the photos missing from `displayedPhotoIds` that come before
  * `firstVisiblePhotoId`, and drops the groups left empty. Returns `groups` unchanged when nothing is
