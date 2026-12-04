@@ -1,13 +1,14 @@
 import { act, renderHook } from '@testing-library/react-native';
 import asyncStorageService from 'src/services/AsyncStorageService';
-import { photosDeviceService } from 'src/services/photos/photosDeviceService';
+import { photosDeviceService, toDeviceOptions } from 'src/services/photos/photosDeviceService';
 import { useAppSelector } from 'src/store/hooks';
-import { AsyncStorageKey } from 'src/types';
 import { usePhotoDevices } from './usePhotoDevices';
 
 jest.mock('src/services/photos/photosDeviceService', () => ({
+  ...jest.requireActual('src/services/photos/photosDeviceService'),
   photosDeviceService: {
     listDevices: jest.fn(),
+    listDeviceOptions: jest.fn(),
   },
 }));
 
@@ -48,6 +49,9 @@ beforeEach(() => {
   mockAsyncStorageService.getItem.mockResolvedValue(null);
   mockAsyncStorageService.saveItem.mockResolvedValue(undefined);
   mockPhotosDeviceService.listDevices.mockResolvedValue([]);
+  mockPhotosDeviceService.listDeviceOptions.mockImplementation(async () =>
+    toDeviceOptions(await mockPhotosDeviceService.listDevices()),
+  );
 });
 
 describe('usePhotoDevices', () => {
@@ -110,18 +114,18 @@ describe('usePhotoDevices', () => {
     expect(result.current.devices).toEqual([{ uuid: 'd1', name: 'iPhone' }]);
   });
 
-  test('when devices are fetched successfully, then the result is cached for next time', async () => {
-    mockPhotosDeviceService.listDevices.mockResolvedValueOnce([
-      { uuid: 'd1', plainName: 'iPhone', bucket: 'b1', status: 'EXISTS' },
-    ]);
+  test('when the device filter is opened while a request is pending, then the shared service request is used instead of a new listing', async () => {
+    mockPhotosDeviceService.listDevices.mockReturnValue(new Promise(() => undefined));
 
-    renderHook(() => usePhotoDevices());
+    const { result } = renderHook(() => usePhotoDevices());
+    await act(flushAsync);
+    act(() => {
+      result.current.reload();
+    });
     await act(flushAsync);
 
-    expect(mockAsyncStorageService.saveItem).toHaveBeenCalledWith(
-      AsyncStorageKey.PhotosDevicesCache,
-      JSON.stringify([{ uuid: 'd1', name: 'iPhone' }]),
-    );
+    expect(mockPhotosDeviceService.listDeviceOptions).toHaveBeenCalledTimes(2);
+    expect(mockAsyncStorageService.saveItem).not.toHaveBeenCalled();
   });
 
   test('when the cached device list is corrupted, then it is ignored instead of throwing', async () => {
