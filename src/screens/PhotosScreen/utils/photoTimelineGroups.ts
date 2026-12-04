@@ -33,15 +33,12 @@ export const getDateLabel = (date: Date, now: Date): string => {
 export const assetToPhotoItem = (
   asset: MediaLibrary.Asset,
   syncedIds: Set<string>,
-  uploadingIdSet: Set<string>,
   burstRepresentativeIdSet?: Set<string>,
   incompleteBurstIdSet?: Set<string>,
   cloudDeletedIds?: Set<string>,
 ): PhotoItem => {
   let backupState: PhotoBackupState;
-  if (uploadingIdSet.has(asset.id)) {
-    backupState = 'uploading';
-  } else if (syncedIds.has(asset.id)) {
+  if (syncedIds.has(asset.id)) {
     backupState = 'backed';
   } else if (cloudDeletedIds?.has(asset.id)) {
     backupState = 'cloud-deleted';
@@ -68,7 +65,6 @@ export const assetToPhotoItem = (
 export const groupAssetsByDate = (
   assets: MediaLibrary.Asset[],
   syncedIds: Set<string>,
-  uploadingIdSet: Set<string>,
   burstRepresentativeIdSet?: Set<string>,
   incompleteBurstIdSet?: Set<string>,
   cloudDeletedIds?: Set<string>,
@@ -86,14 +82,7 @@ export const groupAssetsByDate = (
       groupMap.set(groupKey, group);
     }
     group.photos.push(
-      assetToPhotoItem(
-        asset,
-        syncedIds,
-        uploadingIdSet,
-        burstRepresentativeIdSet,
-        incompleteBurstIdSet,
-        cloudDeletedIds,
-      ),
+      assetToPhotoItem(asset, syncedIds, burstRepresentativeIdSet, incompleteBurstIdSet, cloudDeletedIds),
     );
   }
 
@@ -184,7 +173,9 @@ export const cloudEntryToPhotoItem = (entry: CloudAssetEntry): CloudPhotoItem =>
 });
 
 const getTimelineItemTimestamp = (item: TimelinePhotoItem): number =>
-  item.type === 'cloud-only' ? (resolveAssetCreationTime(item.creationTimeApi, item.folderDate) ?? item.folderDate) : item.createdAt;
+  item.type === 'cloud-only'
+    ? (resolveAssetCreationTime(item.creationTimeApi, item.folderDate) ?? item.folderDate)
+    : item.createdAt;
 
 const sortByRealTimeDesc = (photos: TimelinePhotoItem[]): TimelinePhotoItem[] =>
   [...photos].sort((a, b) => {

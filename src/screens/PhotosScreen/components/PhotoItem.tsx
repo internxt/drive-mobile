@@ -184,6 +184,7 @@ const LocalPhotoCell = memo(
       onPress?.(item.id);
     }, [onPress, item.id]);
     const handleLongPress = useCallback(() => onLongPress?.(item.id), [onLongPress, item.id]);
+    const isUploading = useAppSelector((state) => state.photos.uploadingAssetIds.includes(item.id));
     const handleLoad = useCallback(
       (event: { source: { url: string } }) => {
         if (event.source.url === currentUriRef.current) {
@@ -198,7 +199,7 @@ const LocalPhotoCell = memo(
     }
 
     const containerStyle = [styles.container, { backgroundColor: getColor('bg-gray-1') }];
-    const isCloudDeleted = item.backupState === 'cloud-deleted';
+    const isCloudDeleted = item.backupState === 'cloud-deleted' && !isUploading;
 
     return (
       <TouchableOpacity activeOpacity={0.85} style={containerStyle} onPress={handlePress} onLongPress={handleLongPress}>
@@ -212,9 +213,7 @@ const LocalPhotoCell = memo(
         />
         {!isImageLoaded && <SkeletonCell style={StyleSheet.absoluteFill} />}
 
-        {(item.backupState === 'not-backed' ||
-          item.backupState === 'uploading' ||
-          item.backupState === 'cloud-deleted') && (
+        {(item.backupState === 'not-backed' || isUploading || item.backupState === 'cloud-deleted') && (
           <View className="absolute justify-center items-center" style={{ bottom: 8, left: 8 }} pointerEvents="none">
             <LinearGradient
               colors={['transparent', 'rgba(0,0,0,0.08)', 'rgba(0,0,0,0.32)', 'rgba(0,0,0,0.6)']}
@@ -223,7 +222,7 @@ const LocalPhotoCell = memo(
               end={{ x: 0, y: 1 }}
               style={styles.badgeShadow}
             />
-            {item.backupState === 'uploading' ? (
+            {isUploading ? (
               <UploadProgressRing assetId={item.id} color={getColor('text-white')} />
             ) : item.backupState === 'cloud-deleted' ? (
               <CloudXIcon size={18} color={getColor('text-white')} weight="light" />
