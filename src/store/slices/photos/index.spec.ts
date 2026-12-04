@@ -4,6 +4,8 @@ import { AbortError } from 'src/network/errors';
 import asyncStorageService from 'src/services/AsyncStorageService';
 import { networkMonitorService, NetworkState, NetworkStateType } from 'src/services/NetworkMonitorService';
 import { retryIncompleteBursts } from 'src/services/photos/burst/BurstUploadHandler';
+import { retryIncompleteLivePhotos } from 'src/services/photos/livePhoto/LivePhotoUploadHandler';
+import { PhotoAssetFetchService } from 'src/services/photos/PhotoAssetFetchService';
 import { photosLocalDB } from 'src/services/photos/database/photosLocalDB';
 import { PhotoAssetScanner } from 'src/services/photos/PhotoAssetScanner';
 import { photoCloudBrowser } from 'src/services/photos/PhotoCloudBrowser';
@@ -34,6 +36,7 @@ import photosReducer, {
   uploadAssetsManuallyThunk,
 } from './index';
 import { hasPhotosFeatureAccess } from './selectors';
+import { completeSyncForAsset } from './thunks/upload';
 
 jest.mock('src/services/NetworkMonitorService', () => ({
   NetworkStateType: { WIFI: 'WIFI', CELLULAR: 'CELLULAR', NONE: 'NONE', UNKNOWN: 'UNKNOWN' },
@@ -87,6 +90,14 @@ jest.mock('src/services/photos/burst/BurstUploadHandler', () => ({
   retryIncompleteBursts: jest.fn().mockResolvedValue(0),
 }));
 
+jest.mock('src/services/photos/livePhoto/LivePhotoUploadHandler', () => ({
+  retryIncompleteLivePhotos: jest.fn().mockResolvedValue({ completedCount: 0, isQuotaExceeded: false }),
+}));
+
+jest.mock('src/services/photos/PhotoAssetFetchService', () => ({
+  PhotoAssetFetchService: { evictCachedPairedVideo: jest.fn().mockResolvedValue(undefined) },
+}));
+
 jest.mock('src/services/photos/PhotoDeduplicator', () => ({
   PhotoDeduplicator: { getAssetsToSync: jest.fn().mockResolvedValue({ newAssets: [], editedAssets: [] }) },
 }));
@@ -95,6 +106,11 @@ jest.mock('src/services/photos/PhotoCloudBrowser', () => ({
   photoCloudBrowser: {
     listDeviceFolders: jest.fn().mockResolvedValue([]),
     syncAllHistory: jest.fn().mockResolvedValue(undefined),
+    syncDeltaChanges: jest.fn().mockResolvedValue(undefined),
+    cleanupOrphanedAssetSync: jest.fn().mockResolvedValue(0),
+    recordSyncedAsset: jest.fn().mockResolvedValue(undefined),
+    queueMonthBackfill: jest.fn(),
+    subscribeToCloudIndexUpdates: jest.fn().mockReturnValue(jest.fn()),
   },
 }));
 
@@ -126,12 +142,16 @@ jest.mock('src/services/photos/database/photosLocalDB', () => ({
     markError: jest.fn().mockResolvedValue(undefined),
     getStatus: jest.fn().mockResolvedValue(null),
     getIncompleteBurstAssets: jest.fn().mockResolvedValue([]),
+    getIncompleteLivePhotos: jest.fn().mockResolvedValue([]),
+    resetPairedVideoAttempts: jest.fn().mockResolvedValue(undefined),
     cleanupOrphanedAssetSync: jest.fn().mockResolvedValue(0),
     resetErrorsToPending: jest.fn().mockResolvedValue(undefined),
     getAssetUploadErroredCount: jest.fn().mockResolvedValue(0),
     hasAnyAssetSyncEntry: jest.fn().mockResolvedValue(true),
+    close: jest.fn(),
     reset: jest.fn().mockResolvedValue(undefined),
     resetCloudAssets: jest.fn().mockResolvedValue(undefined),
+    seedDayFoldersFromCloudAssets: jest.fn().mockResolvedValue(0),
   },
 }));
 
@@ -160,6 +180,8 @@ const mockPhotosLocalDB = photosLocalDB as jest.Mocked<typeof photosLocalDB>;
 const mockPhotoSyncManifestService = photoSyncManifestService as jest.Mocked<typeof photoSyncManifestService>;
 const mockUploadQueue = PhotoUploadQueue as jest.Mocked<typeof PhotoUploadQueue>;
 const mockRetryIncompleteBursts = retryIncompleteBursts as jest.Mock;
+const mockRetryIncompleteLivePhotos = retryIncompleteLivePhotos as jest.Mock;
+const mockEvictCachedPairedVideo = PhotoAssetFetchService.evictCachedPairedVideo as jest.Mock;
 
 const makeStore = () => {
   const store = configureStore({ reducer: { photos: photosReducer } });
@@ -200,6 +222,8 @@ describe('photos slice', () => {
     mockScanner.getAssetsByIds.mockResolvedValue([]);
     mockUploadQueue.start.mockResolvedValue(undefined);
     mockRetryIncompleteBursts.mockResolvedValue(0);
+    mockRetryIncompleteLivePhotos.mockResolvedValue({ completedCount: 0, isQuotaExceeded: false });
+    mockEvictCachedPairedVideo.mockResolvedValue(undefined);
     mockDeduplicator.getAssetsToSync.mockResolvedValue({ newAssets: [], editedAssets: [] });
     mockPhotosLocalDB.init.mockResolvedValue(undefined);
     mockPhotosLocalDB.getPendingAssets.mockResolvedValue([]);
@@ -209,14 +233,21 @@ describe('photos slice', () => {
     mockPhotosLocalDB.markSyncedBurst.mockResolvedValue(undefined);
     mockPhotosLocalDB.markError.mockResolvedValue(undefined);
     mockPhotosLocalDB.getIncompleteBurstAssets.mockResolvedValue([]);
+    mockPhotosLocalDB.getIncompleteLivePhotos.mockResolvedValue([]);
+    mockPhotosLocalDB.resetPairedVideoAttempts.mockResolvedValue(undefined);
     mockPhotosLocalDB.hasAnyAssetSyncEntry.mockResolvedValue(true);
     mockPhotosLocalDB.reset.mockResolvedValue(undefined);
     mockPhotosLocalDB.resetCloudAssets.mockResolvedValue(undefined);
     mockPhotoSyncManifestService.uploadManifest.mockResolvedValue(undefined);
     mockPhotoSyncManifestService.maybeUploadManifest.mockResolvedValue(undefined);
     mockPhotoSyncManifestService.restoreManifest.mockResolvedValue(null);
+    mockPhotosLocalDB.seedDayFoldersFromCloudAssets.mockResolvedValue(0);
     mockCloudBrowser.listDeviceFolders.mockResolvedValue([]);
     mockCloudBrowser.syncAllHistory.mockResolvedValue(undefined);
+    mockCloudBrowser.syncDeltaChanges.mockResolvedValue(undefined);
+    mockCloudBrowser.cleanupOrphanedAssetSync.mockResolvedValue(0);
+    mockCloudBrowser.recordSyncedAsset.mockResolvedValue(undefined);
+    mockCloudBrowser.subscribeToCloudIndexUpdates.mockReturnValue(jest.fn());
     // Prevent checkPermissionRevocationThunk from overwriting permissionStatus with undefined
     mockPermissionService.getStatus.mockResolvedValue('granted');
     mockHasPhotosFeatureAccess.mockReturnValue(true);
@@ -477,6 +508,19 @@ describe('photos slice', () => {
     expect(store.getState().photos.photosBucket).toBe('mock-photos-bucket');
   });
 
+  test('when the device is registered for backup, then its identifier and photos bucket are saved for the next launch', async () => {
+    mockPhotoDeviceManager.ensureDeviceFolder.mockResolvedValueOnce({
+      deviceId: 'new-device-id',
+      plainName: 'New Device',
+      bucket: 'mock-photos-bucket',
+    });
+
+    const store = makeStore();
+    await store.dispatch(initDeviceIdThunk());
+
+    expect(getPersistedState()).toMatchObject({ deviceId: 'new-device-id', photosBucket: 'mock-photos-bucket' });
+  });
+
   test('when the device was already registered for backup, then the existing identifier is reused', async () => {
     mockPhotoDeviceManager.ensureDeviceFolder.mockResolvedValueOnce({
       deviceId: 'existing-device-id',
@@ -635,11 +679,22 @@ describe('photos slice', () => {
       });
 
       const store = makeStore();
+      store.dispatch(photosSlice.actions.setState({ enabled: true }));
+
+      await store.dispatch(runFullCloudHistorySyncThunk());
+      store.dispatch(photosSlice.actions.setState({ enabled: false }));
+
+      expect(capturedIsCancelled?.()).toBe(true);
+    });
+
+    test('when backup is disabled, then the cloud history sync does not start', async () => {
+      const store = makeStore();
       store.dispatch(photosSlice.actions.setState({ enabled: false }));
 
       await store.dispatch(runFullCloudHistorySyncThunk());
 
-      expect(capturedIsCancelled?.()).toBe(true);
+      expect(mockPhotosLocalDB.init).not.toHaveBeenCalled();
+      expect(mockCloudBrowser.syncAllHistory).not.toHaveBeenCalled();
     });
 
     test('when the cloud sync finishes, then the fetching flag is cleared', async () => {
@@ -660,6 +715,34 @@ describe('photos slice', () => {
       await store.dispatch(runFullCloudHistorySyncThunk());
 
       expect(store.getState().photos.isFetchingCloudHistory).toBe(false);
+    });
+
+    test('when the full sync finishes, then the delta check runs afterwards against what it wrote', async () => {
+      const order: string[] = [];
+      mockCloudBrowser.syncAllHistory.mockImplementationOnce(async () => {
+        order.push('fullSync');
+      });
+      mockCloudBrowser.syncDeltaChanges.mockImplementationOnce(async () => {
+        order.push('delta');
+      });
+
+      const store = makeStore();
+      store.dispatch(photosSlice.actions.setState({ enabled: true }));
+
+      await store.dispatch(runFullCloudHistorySyncThunk());
+
+      expect(order).toEqual(['fullSync', 'delta']);
+    });
+
+    test('when the full sync fails, then the delta check is not run on top of an unfinished sync', async () => {
+      mockCloudBrowser.syncAllHistory.mockRejectedValueOnce(new Error('cloud sync failed'));
+
+      const store = makeStore();
+      store.dispatch(photosSlice.actions.setState({ enabled: true }));
+
+      await store.dispatch(runFullCloudHistorySyncThunk());
+
+      expect(mockCloudBrowser.syncDeltaChanges).not.toHaveBeenCalled();
     });
 
     test('when triggered as a force refresh, then the cache is bypassed', async () => {
@@ -756,6 +839,32 @@ describe('photos slice', () => {
       await store.dispatch(forceRefreshThunk());
 
       expect(mockUploadQueue.start).toHaveBeenCalled();
+    });
+
+    test('when the user forces a refresh, then Live Photos still waiting for their video get their attempts back', async () => {
+      const store = makeStore();
+      store.dispatch(photosSlice.actions.setState({ enabled: true, permissionStatus: 'granted' }));
+
+      await store.dispatch(forceRefreshThunk());
+
+      expect(mockPhotosLocalDB.resetPairedVideoAttempts).toHaveBeenCalled();
+    });
+
+    test('when the only pending work is a Live Photo missing its video, then a forced refresh starts the upload', async () => {
+      mockPhotosLocalDB.getIncompleteLivePhotos.mockResolvedValue([{ assetId: 'live-1' }] as never);
+      const store = makeStore();
+      store.dispatch(
+        photosSlice.actions.setState({
+          enabled: true,
+          permissionStatus: 'granted',
+          deviceId: 'device-1',
+          photosBucket: 'photos-bucket-1',
+        }),
+      );
+
+      await store.dispatch(forceRefreshThunk());
+
+      expect(mockRetryIncompleteLivePhotos).toHaveBeenCalled();
     });
 
     test('when discovery finds no pending assets, then upload does not run', async () => {
@@ -963,6 +1072,27 @@ describe('photos slice', () => {
 
       expect(mockPhotosLocalDB.reset).toHaveBeenCalled();
       expect(mockPhotosLocalDB.resetCloudAssets).toHaveBeenCalled();
+    });
+
+    test('when the user signs out, then the database is closed before it is wiped', async () => {
+      const store = makeStore();
+
+      await store.dispatch(signOutThunk());
+
+      const closeOrder = mockPhotosLocalDB.close.mock.invocationCallOrder[0];
+      expect(closeOrder).toBeLessThan(mockPhotosLocalDB.reset.mock.invocationCallOrder[0]);
+      expect(closeOrder).toBeLessThan(mockPhotosLocalDB.resetCloudAssets.mock.invocationCallOrder[0]);
+    });
+
+    test('when the user signs out with a device registered, then the database is closed only after the manifest upload', async () => {
+      const store = makeStore();
+      store.dispatch(photosSlice.actions.setState({ deviceId: 'device-1', photosBucket: 'bucket-1' }));
+
+      await store.dispatch(signOutThunk());
+
+      expect(mockPhotoSyncManifestService.uploadManifest.mock.invocationCallOrder[0]).toBeLessThan(
+        mockPhotosLocalDB.close.mock.invocationCallOrder[0],
+      );
     });
 
     test('when an upload cycle is still finishing when sign out starts, then local state is not wiped until the cycle drains', async () => {
@@ -1333,6 +1463,41 @@ describe('photos slice', () => {
       ]);
     });
 
+    test('when an edited Live Photo with its video already in Drive is pending, then both the photo and the video are queued to be overwritten', async () => {
+      mockPhotosLocalDB.getPendingAssets.mockResolvedValueOnce([
+        {
+          assetId: 'a1',
+          status: 'pending_edit',
+          remoteFileId: 'photo-remote-uuid',
+          pairedVideoRemoteFileId: 'video-remote-uuid',
+          isBurst: false,
+          burstMemberCount: null,
+        },
+      ] as never);
+      mockScanner.getAssetsByIds.mockResolvedValueOnce([{ id: 'a1', modificationTime: Date.now() }] as never);
+
+      const store = makeStore();
+      store.dispatch(
+        photosSlice.actions.setState({
+          enabled: true,
+          permissionStatus: 'granted',
+          deviceId: 'device-1',
+          photosBucket: 'photos-bucket-1',
+        }),
+      );
+
+      await store.dispatch(runUploadThunk());
+
+      const [jobs] = mockUploadQueue.start.mock.calls[0];
+      expect(jobs).toEqual([
+        {
+          asset: { id: 'a1', modificationTime: expect.any(Number) },
+          existingRemoteFileId: 'photo-remote-uuid',
+          existingPairedVideoRemoteFileId: 'video-remote-uuid',
+        },
+      ]);
+    });
+
     test('when a pending asset that never had a remote file is retried after an error, then it is uploaded as a new file', async () => {
       mockPhotosLocalDB.getPendingAssets.mockResolvedValueOnce([
         { assetId: 'a1', status: 'error', remoteFileId: null, isBurst: false, burstMemberCount: null },
@@ -1657,6 +1822,198 @@ describe('photos slice', () => {
 
       expect(mockRetryIncompleteBursts).toHaveBeenCalled();
     });
+
+    test('when retrying the incomplete bursts fails unexpectedly, then the new photos are still uploaded and the cycle finishes', async () => {
+      mockPhotosLocalDB.getPendingAssets.mockResolvedValueOnce([{ assetId: 'a1', status: 'pending' }] as never);
+      mockScanner.getAssetsByIds.mockResolvedValue([{ id: 'a1', modificationTime: 1 }] as never);
+      mockRetryIncompleteBursts.mockRejectedValueOnce(new Error('burst retry failed'));
+      const store = makeStore();
+      store.dispatch(
+        photosSlice.actions.setState({
+          enabled: true,
+          permissionStatus: 'granted',
+          deviceId: 'device-1',
+          photosBucket: 'photos-bucket-1',
+          networkCondition: 'wifi-and-data',
+        }),
+      );
+
+      await store.dispatch(runUploadThunk());
+
+      expect(mockUploadQueue.start).toHaveBeenCalledWith(
+        [expect.objectContaining({ asset: expect.objectContaining({ id: 'a1' }) })],
+        'device-1',
+        'photos-bucket-1',
+        expect.any(Object),
+      );
+      expect(store.getState().photos.syncStatus).toBe('synced');
+    });
+
+    test('when retrying the incomplete bursts fails after backup is paused, then backup stays paused', async () => {
+      mockPhotosLocalDB.getPendingAssets.mockResolvedValue([{ assetId: 'a1', status: 'pending' }] as never);
+      const store = makeStore();
+      store.dispatch(
+        photosSlice.actions.setState({
+          enabled: true,
+          permissionStatus: 'granted',
+          deviceId: 'device-1',
+          photosBucket: 'photos-bucket-1',
+          networkCondition: 'wifi-and-data',
+        }),
+      );
+      mockRetryIncompleteBursts.mockImplementationOnce(async () => {
+        await store.dispatch(pauseBackupThunk());
+        throw new Error('burst retry failed');
+      });
+
+      await store.dispatch(runUploadThunk());
+
+      expect(store.getState().photos.isPaused).toBe(true);
+      expect(store.getState().photos.syncStatus).toBe('paused');
+    });
+
+    describe('Live Photos whose video is missing or outdated in Drive', () => {
+      const makeUploadReadyStore = () => {
+        const store = makeStore();
+        store.dispatch(
+          photosSlice.actions.setState({
+            enabled: true,
+            permissionStatus: 'granted',
+            deviceId: 'device-1',
+            photosBucket: 'photos-bucket-1',
+            networkCondition: 'wifi-and-data',
+          }),
+        );
+        return store;
+      };
+
+      test('when the only pending work is a Live Photo missing its video, then a normal backup cycle retries it', async () => {
+        mockPhotosLocalDB.getIncompleteLivePhotos.mockResolvedValue([{ assetId: 'live-1' }] as never);
+        const store = makeStore();
+        store.dispatch(photosSlice.actions.setState({ enabled: true, permissionStatus: 'granted' }));
+
+        await store.dispatch(runBackupCycleThunk());
+        await flushAsyncWork();
+
+        expect(mockRetryIncompleteLivePhotos).toHaveBeenCalled();
+      });
+
+      test('when there are new photos and Live Photo videos to retry, then the videos are retried after the new photos', async () => {
+        mockPhotosLocalDB.getIncompleteLivePhotos.mockResolvedValue([{ assetId: 'live-1' }] as never);
+        mockPhotosLocalDB.getPendingAssets.mockResolvedValue([{ assetId: 'a1', status: 'pending' }] as never);
+        mockScanner.getAssetsByIds.mockResolvedValue([{ id: 'a1', modificationTime: 1 }] as never);
+
+        await makeUploadReadyStore().dispatch(runUploadThunk());
+
+        const queueCallOrder = mockUploadQueue.start.mock.invocationCallOrder[0];
+        const retryCallOrder = mockRetryIncompleteLivePhotos.mock.invocationCallOrder[0];
+        expect(queueCallOrder).toBeLessThan(retryCallOrder);
+      });
+
+      test('when the videos are retried, then only the Live Photos counted at the start of the cycle are retried', async () => {
+        mockPhotosLocalDB.getIncompleteLivePhotos.mockResolvedValueOnce([{ assetId: 'live-1' }] as never);
+        mockPhotosLocalDB.getIncompleteLivePhotos.mockResolvedValue([
+          { assetId: 'live-1' },
+          { assetId: 'live-2' },
+        ] as never);
+
+        await makeUploadReadyStore().dispatch(runUploadThunk());
+
+        expect(mockRetryIncompleteLivePhotos).toHaveBeenCalledWith(
+          expect.objectContaining({ incompleteLivePhotos: [{ assetId: 'live-1' }] }),
+        );
+      });
+
+      test('when a Live Photo video is retried, then it counts toward this session but not as a newly backed-up photo', async () => {
+        mockPhotosLocalDB.getIncompleteLivePhotos
+          .mockResolvedValueOnce([{ assetId: 'live-1' }] as never)
+          .mockResolvedValue([] as never);
+        mockRetryIncompleteLivePhotos.mockResolvedValue({ completedCount: 1, isQuotaExceeded: false });
+        const store = makeUploadReadyStore();
+        const totalAssetsUploadedBefore = store.getState().photos.totalAssetsUploaded;
+
+        await store.dispatch(runUploadThunk());
+
+        expect(store.getState().photos.sessionUploadedAssets).toBe(1);
+        expect(store.getState().photos.totalAssetsUploaded).toBe(totalAssetsUploadedBefore);
+      });
+
+      test('when the storage quota is exceeded while retrying a video, then backup pauses for lack of space', async () => {
+        mockPhotosLocalDB.getIncompleteLivePhotos.mockResolvedValue([{ assetId: 'live-1' }] as never);
+        mockRetryIncompleteLivePhotos.mockResolvedValue({ completedCount: 0, isQuotaExceeded: true });
+        const store = makeUploadReadyStore();
+
+        await store.dispatch(runUploadThunk());
+
+        expect(store.getState().photos.disabledReason).toBe('quota-exceeded');
+      });
+
+      test('when backup is paused before the videos are retried, then no video is retried', async () => {
+        mockPhotosLocalDB.getIncompleteLivePhotos.mockResolvedValue([{ assetId: 'live-1' }] as never);
+        const store = makeUploadReadyStore();
+        mockUploadQueue.start.mockImplementationOnce(async () => {
+          await store.dispatch(pauseBackupThunk());
+        });
+
+        await store.dispatch(runUploadThunk());
+
+        expect(mockRetryIncompleteLivePhotos).not.toHaveBeenCalled();
+      });
+
+      test('when a retried video is uploaded, then the cached copies of the older video are deleted and its month is reloaded from the cloud', async () => {
+        mockPhotosLocalDB.getIncompleteLivePhotos
+          .mockResolvedValueOnce([{ assetId: 'live-1' }] as never)
+          .mockResolvedValue([] as never);
+        mockRetryIncompleteLivePhotos.mockImplementationOnce(async ({ onPairedVideoUploaded }) => {
+          await onPairedVideoUploaded({ creationTime: 1000, previousPairedVideoUuid: 'old-video-uuid' });
+          return { completedCount: 1, isQuotaExceeded: false };
+        });
+
+        await makeUploadReadyStore().dispatch(runUploadThunk());
+
+        expect(mockEvictCachedPairedVideo).toHaveBeenCalledTimes(1);
+        expect(mockEvictCachedPairedVideo).toHaveBeenCalledWith('old-video-uuid');
+        expect(mockCloudBrowser.queueMonthBackfill).toHaveBeenCalledWith('device-1', 1000, expect.any(String));
+      });
+
+      test('when a retried video is uploaded for a Live Photo that had no video, then nothing is deleted from the cache and its month is reloaded', async () => {
+        mockPhotosLocalDB.getIncompleteLivePhotos
+          .mockResolvedValueOnce([{ assetId: 'live-1' }] as never)
+          .mockResolvedValue([] as never);
+        mockRetryIncompleteLivePhotos.mockImplementationOnce(async ({ onPairedVideoUploaded }) => {
+          await onPairedVideoUploaded({ creationTime: 1000, previousPairedVideoUuid: null });
+          return { completedCount: 1, isQuotaExceeded: false };
+        });
+
+        await makeUploadReadyStore().dispatch(runUploadThunk());
+
+        expect(mockEvictCachedPairedVideo).not.toHaveBeenCalled();
+        expect(mockCloudBrowser.queueMonthBackfill).toHaveBeenCalledWith('device-1', 1000, expect.any(String));
+      });
+
+      test('when retrying the Live Photo videos fails unexpectedly, then the backup cycle still finishes and uploads the manifest', async () => {
+        mockPhotosLocalDB.getIncompleteLivePhotos
+          .mockResolvedValueOnce([{ assetId: 'live-1' }] as never)
+          .mockResolvedValue([] as never);
+        mockPhotosLocalDB.getPendingAssets
+          .mockResolvedValueOnce([{ assetId: 'a1', status: 'pending' }] as never)
+          .mockResolvedValue([] as never);
+        mockScanner.getAssetsByIds.mockResolvedValue([{ id: 'a1', modificationTime: 1 }] as never);
+        const store = makeUploadReadyStore();
+        mockUploadQueue.start.mockImplementationOnce(async (_jobs, _deviceId, _photosBucket, callbacks) => {
+          store.dispatch(photosSlice.actions.setAssetUploadProgress({ assetId: 'a2', progress: 0.5 }));
+          await callbacks.onAssetDone?.('a1', { photoUuid: 'u1' } as never, 1);
+        });
+        mockRetryIncompleteLivePhotos.mockRejectedValueOnce(new Error('video retry failed'));
+
+        await store.dispatch(runUploadThunk());
+
+        expect(mockRetryIncompleteLivePhotos).toHaveBeenCalled();
+        expect(store.getState().photos.syncStatus).toBe('synced');
+        expect(store.getState().photos.uploadProgressById).toEqual({});
+        expect(mockPhotoSyncManifestService.uploadManifest).toHaveBeenCalledWith('device-1', 'photos-bucket-1');
+      });
+    });
   });
 
   describe('upload progress', () => {
@@ -1824,7 +2181,13 @@ describe('photos slice', () => {
 
       await store.dispatch(uploadAssetsManuallyThunk({ assetIds: ['a1'], signal: makeSignal() })).unwrap();
 
-      expect(mockPhotosLocalDB.markSynced).toHaveBeenCalledWith('a1', 'remote-1', 12345);
+      expect(mockPhotosLocalDB.markSynced).toHaveBeenCalledWith('a1', 'remote-1', 12345, {
+        thumbnailBucketId: undefined,
+        thumbnailBucketFile: undefined,
+        thumbnailType: undefined,
+        contentFileId: undefined,
+        bucket: undefined,
+      });
       expect(store.getState().photos.uploadingAssetIds).toEqual([]);
       expect(mockPhotosLocalDB.markPendingBulk).not.toHaveBeenCalled();
     });
@@ -1919,5 +2282,126 @@ describe('photos slice', () => {
 
       expect(mockPhotosLocalDB.markError).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('completing the sync of a Live Photo whose video could not be uploaded', () => {
+  const makeLivePhotoSyncEntry = (overrides: Record<string, unknown> = {}) =>
+    ({
+      assetId: 'live-1',
+      status: 'pending_edit',
+      remoteFileId: 'photo-remote-1',
+      isLivePhoto: true,
+      pairedVideoRemoteFileId: 'video-remote-1',
+      pairedVideoStatus: 'synced',
+      isBurst: false,
+      ...overrides,
+    }) as never;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('when an edited Live Photo is re-uploaded and its video fails, then it keeps the video it already had and marks it as outdated', async () => {
+    mockPhotosLocalDB.getStatus.mockResolvedValueOnce(makeLivePhotoSyncEntry());
+
+    await completeSyncForAsset('live-1', { photoUuid: 'photo-remote-1' }, 1000, 'device-1');
+
+    expect(mockPhotosLocalDB.markSyncedLivePhoto).toHaveBeenCalledWith(
+      'live-1',
+      'photo-remote-1',
+      1000,
+      'video-remote-1',
+      'outdated',
+      expect.anything(),
+    );
+  });
+
+  test('when an edited Live Photo that never had its video backed up is re-uploaded and the video fails again, then it is still marked as failed', async () => {
+    mockPhotosLocalDB.getStatus.mockResolvedValueOnce(
+      makeLivePhotoSyncEntry({ pairedVideoRemoteFileId: null, pairedVideoStatus: 'error' }),
+    );
+
+    await completeSyncForAsset('live-1', { photoUuid: 'photo-remote-1' }, 1000, 'device-1');
+
+    expect(mockPhotosLocalDB.markSyncedLivePhoto).toHaveBeenCalledWith(
+      'live-1',
+      'photo-remote-1',
+      1000,
+      null,
+      'error',
+      expect.anything(),
+    );
+  });
+
+  test('when an edited Live Photo had to be uploaded as a new file and its video fails, then it keeps no video', async () => {
+    mockPhotosLocalDB.getStatus.mockResolvedValueOnce(makeLivePhotoSyncEntry());
+
+    await completeSyncForAsset('live-1', { photoUuid: 'photo-remote-2' }, 1000, 'device-1');
+
+    expect(mockPhotosLocalDB.markSyncedLivePhoto).toHaveBeenCalledWith(
+      'live-1',
+      'photo-remote-2',
+      1000,
+      null,
+      'error',
+      expect.anything(),
+    );
+  });
+
+  test('when the video of an edited Live Photo is replaced in Drive, then its cached copy is deleted and its month is reloaded from the cloud', async () => {
+    mockPhotosLocalDB.getStatus.mockResolvedValueOnce(makeLivePhotoSyncEntry({ creationTime: 1000 }));
+
+    await completeSyncForAsset(
+      'live-1',
+      { photoUuid: 'photo-remote-1', pairedVideoUuid: 'video-remote-1' },
+      1000,
+      'device-1',
+    );
+
+    expect(mockEvictCachedPairedVideo).toHaveBeenCalledWith('video-remote-1');
+    expect(mockCloudBrowser.queueMonthBackfill).toHaveBeenCalledWith('device-1', 1000, expect.any(String));
+  });
+
+  test('when a Live Photo is uploaded for the first time with its video, then no cached copy is deleted', async () => {
+    mockPhotosLocalDB.getStatus.mockResolvedValueOnce(
+      makeLivePhotoSyncEntry({
+        status: 'pending',
+        remoteFileId: null,
+        pairedVideoRemoteFileId: null,
+        pairedVideoStatus: null,
+      }),
+    );
+
+    await completeSyncForAsset(
+      'live-1',
+      { photoUuid: 'photo-remote-1', pairedVideoUuid: 'video-remote-1' },
+      1000,
+      'device-1',
+    );
+
+    expect(mockEvictCachedPairedVideo).not.toHaveBeenCalled();
+  });
+
+  test('when a Live Photo is uploaded for the first time and its video fails, then it keeps no video', async () => {
+    mockPhotosLocalDB.getStatus.mockResolvedValueOnce(
+      makeLivePhotoSyncEntry({
+        status: 'pending',
+        remoteFileId: null,
+        pairedVideoRemoteFileId: null,
+        pairedVideoStatus: null,
+      }),
+    );
+
+    await completeSyncForAsset('live-1', { photoUuid: 'photo-remote-1' }, 1000, 'device-1');
+
+    expect(mockPhotosLocalDB.markSyncedLivePhoto).toHaveBeenCalledWith(
+      'live-1',
+      'photo-remote-1',
+      1000,
+      null,
+      'error',
+      expect.anything(),
+    );
   });
 });

@@ -12,7 +12,16 @@ import {
   SquaresFour,
 } from 'phosphor-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, StyleProp, TextStyle, TouchableOpacity, View, ViewStyle } from 'react-native';
+import {
+  ActivityIndicator,
+  Animated,
+  StyleProp,
+  StyleSheet,
+  TextStyle,
+  TouchableOpacity,
+  View,
+  ViewStyle,
+} from 'react-native';
 import Reanimated, { FadeIn, FadeOut, LayoutAnimationConfig } from 'react-native-reanimated';
 import AppText from 'src/components/AppText';
 import {
@@ -22,7 +31,6 @@ import {
 import { SelectionCheckbox } from 'src/components/drive/lists/items/SelectionCheckbox';
 import { SearchInput } from 'src/components/SearchInput';
 import { INCREASED_TOUCH_AREA } from 'src/styles/global';
-import { useTailwind } from 'tailwind-rn';
 import Separator from '../../../components/AppSeparator';
 import useGetColor from '../../../hooks/useColor';
 import { GlobalSearchModal } from './search/GlobalSearchModal';
@@ -68,6 +76,10 @@ const TITLE_ROW_HEIGHT = 32;
 const SELECTION_TITLE_FONT_VARIANT: TextStyle = { fontVariant: ['tabular-nums'] };
 const HEADER_ROW_ENTERING = FadeIn.duration(SELECTION_ANIMATION_DURATION_MS).easing(SELECTION_ANIMATION_EASING);
 const HEADER_ROW_EXITING = FadeOut.duration(SELECTION_ANIMATION_DURATION_MS).easing(SELECTION_ANIMATION_EASING);
+const NAVIGATION_ROW_HORIZONTAL_PADDING = 8;
+const SELECTION_ROW_HORIZONTAL_PADDING = 16;
+const NAVIGATION_ROW_TOP_MARGIN = 16;
+const NAVIGATION_ROW_BOTTOM_MARGIN = 8;
 
 export const getSelectionTitle = (selectedCount: number): string => {
   if (selectedCount === 0) {
@@ -80,7 +92,6 @@ export const getSelectionTitle = (selectedCount: number): string => {
 };
 
 export const DriveFolderScreenHeader: React.FC<DriveFolderScreenHeaderProps> = (props) => {
-  const tailwind = useTailwind();
   const getColor = useGetColor();
   const { label, canGoBack, onBackButtonPressed } = props.backButtonConfig;
   const { searchValue, searchVisible, onSearchButtonPress, onSearchTextChange } = props.searchConfig;
@@ -157,9 +168,9 @@ export const DriveFolderScreenHeader: React.FC<DriveFolderScreenHeaderProps> = (
       key="selection"
       entering={HEADER_ROW_ENTERING}
       exiting={HEADER_ROW_EXITING}
-      style={[tailwind('flex-row items-center'), style]}
+      style={[styles.selectionRow, style]}
     >
-      <View style={[tailwind('items-start'), { minWidth: selectionCancelWidth }]}>
+      <View className="items-start" style={{ minWidth: selectionCancelWidth }}>
         <TouchableOpacity
           hitSlop={INCREASED_TOUCH_AREA}
           onPress={selectionConfig.onSelectAllPress}
@@ -174,11 +185,8 @@ export const DriveFolderScreenHeader: React.FC<DriveFolderScreenHeaderProps> = (
       </View>
       <AppText
         medium
-        style={[
-          tailwind('text-base text-center flex-1 mx-2'),
-          SELECTION_TITLE_FONT_VARIANT,
-          { color: getColor('text-gray-100') },
-        ]}
+        className="text-base text-center flex-1 mx-2"
+        style={[SELECTION_TITLE_FONT_VARIANT, { color: getColor('text-gray-100') }]}
         numberOfLines={1}
       >
         {getSelectionTitle(selectionConfig.selectedCount)}
@@ -188,32 +196,28 @@ export const DriveFolderScreenHeader: React.FC<DriveFolderScreenHeaderProps> = (
         onPress={selectionConfig.onCancelPress}
         onLayout={(event) => setSelectionCancelWidth(event.nativeEvent.layout.width)}
       >
-        <AppText style={[tailwind('text-base'), { color: getColor('text-primary') }]}>{strings.buttons.cancel}</AppText>
+        <AppText className="text-base" style={{ color: getColor('text-primary') }}>
+          {strings.buttons.cancel}
+        </AppText>
       </TouchableOpacity>
     </Reanimated.View>
   );
 
   return (
     <LayoutAnimationConfig skipEntering>
-      {props.selectionConfig &&
-        canGoBack &&
-        renderSelectionRow(props.selectionConfig, [tailwind('px-4 mb-2 mt-4'), { height: NAVIGATION_ROW_HEIGHT }])}
+      {props.selectionConfig && canGoBack && renderSelectionRow(props.selectionConfig, styles.navigationSelectionRow)}
       {!props.selectionConfig && canGoBack && (
-        <Reanimated.View
-          entering={HEADER_ROW_ENTERING}
-          exiting={HEADER_ROW_EXITING}
-          style={[tailwind('flex-row items-center justify-between px-2 mb-2 mt-4'), { height: NAVIGATION_ROW_HEIGHT }]}
-        >
+        <Reanimated.View entering={HEADER_ROW_ENTERING} exiting={HEADER_ROW_EXITING} style={styles.navigationRow}>
           <BackButton label={label} onPress={onBackButtonPressed} />
 
-          <View style={tailwind('flex-row -m-2')}>
-            <View style={tailwind('items-center justify-center')}>
-              <TouchableOpacity style={tailwind('p-2')} onPress={onSearchButtonPress}>
+          <View className="flex-row -m-2">
+            <View className="items-center justify-center">
+              <TouchableOpacity className="p-2" onPress={onSearchButtonPress}>
                 <MagnifyingGlass weight="bold" color={getColor('text-gray-80')} size={24} />
               </TouchableOpacity>
             </View>
-            <View style={tailwind('items-center justify-center')}>
-              <TouchableOpacity style={tailwind('p-2')} onPress={props.onFolderActionsPress}>
+            <View className="items-center justify-center">
+              <TouchableOpacity className="p-2" onPress={props.onFolderActionsPress}>
                 <DotsThree weight="bold" color={getColor('text-gray-80')} size={24} />
               </TouchableOpacity>
             </View>
@@ -221,18 +225,14 @@ export const DriveFolderScreenHeader: React.FC<DriveFolderScreenHeaderProps> = (
         </Reanimated.View>
       )}
 
-      <View style={[tailwind('flex-row items-center px-4'), { marginBottom: 14, height: TITLE_ROW_HEIGHT }]}>
+      <View className="flex-row items-center px-4" style={{ marginBottom: 14, height: TITLE_ROW_HEIGHT }}>
         {isRootSelectionMode && props.selectionConfig ? (
-          renderSelectionRow(props.selectionConfig, tailwind('flex-1'))
+          renderSelectionRow(props.selectionConfig, styles.fill)
         ) : (
-          <Reanimated.View
-            key="title"
-            entering={HEADER_ROW_ENTERING}
-            exiting={HEADER_ROW_EXITING}
-            style={tailwind('flex-1')}
-          >
+          <Reanimated.View key="title" entering={HEADER_ROW_ENTERING} exiting={HEADER_ROW_EXITING} style={styles.fill}>
             <AppText
-              style={[tailwind('text-2xl'), { color: getColor('text-gray-100') }]}
+              className="text-2xl"
+              style={{ color: getColor('text-gray-100') }}
               medium
               ellipsizeMode="tail"
               numberOfLines={1}
@@ -243,8 +243,8 @@ export const DriveFolderScreenHeader: React.FC<DriveFolderScreenHeaderProps> = (
         )}
         {props.onSelectPress && (
           <Reanimated.View entering={HEADER_ROW_ENTERING} exiting={HEADER_ROW_EXITING}>
-            <TouchableOpacity style={tailwind('pl-3')} onPress={props.onSelectPress}>
-              <AppText medium style={[tailwind('text-base'), { color: getColor('text-primary') }]}>
+            <TouchableOpacity className="pl-3" onPress={props.onSelectPress}>
+              <AppText medium className="text-base" style={{ color: getColor('text-primary') }}>
                 {strings.buttons.select}
               </AppText>
             </TouchableOpacity>
@@ -252,7 +252,7 @@ export const DriveFolderScreenHeader: React.FC<DriveFolderScreenHeaderProps> = (
         )}
       </View>
 
-      <Animated.View style={[tailwind('overflow-hidden'), { height: searchBarHeight, opacity: searchBarOpacity }]}>
+      <Animated.View style={[styles.searchBar, { height: searchBarHeight, opacity: searchBarOpacity }]}>
         <SearchInput
           value={searchValue}
           onChangeText={onSearchTextChange}
@@ -262,21 +262,21 @@ export const DriveFolderScreenHeader: React.FC<DriveFolderScreenHeaderProps> = (
       </Animated.View>
       {/* <Animated.View
         style={[
-          tailwind('overflow-hidden px-4'),
+          { overflow: 'hidden', paddingHorizontal: SELECTION_ROW_HORIZONTAL_PADDING },
           { height: globalSearchButtonHeight, opacity: globalSearchButtonOpacity },
         ]}
       >
-        <TouchableOpacity onPress={handleGlobalSearchPress} style={tailwind('py-2')} activeOpacity={0.7}>
-          <AppText style={[tailwind('text-sm text-center'), { color: getColor('text-primary') }]} medium>
+        <TouchableOpacity onPress={handleGlobalSearchPress} className="py-2" activeOpacity={0.7}>
+          <AppText className="text-sm text-center" style={{ color: getColor('text-primary') }} medium>
             {strings.screens.drive.searchInAllFolders}
           </AppText>
         </TouchableOpacity>
       </Animated.View> */}
 
-      <View style={[tailwind('flex-row justify-between items-center px-4')]}>
+      <View className="flex-row justify-between items-center px-4">
         <TouchableOpacity onPress={onSortButtonPress}>
-          <View style={tailwind('flex-row items-center')}>
-            <AppText style={[tailwind('text-base mr-1'), { color: getColor('text-gray-80') }]}>
+          <View className="flex-row items-center">
+            <AppText className="text-base mr-1" style={{ color: getColor('text-gray-80') }}>
               {strings.screens.drive.sort[sortMode.type]}
             </AppText>
             {sortMode.direction === SortDirection.Asc ? (
@@ -288,7 +288,7 @@ export const DriveFolderScreenHeader: React.FC<DriveFolderScreenHeaderProps> = (
         </TouchableOpacity>
 
         <TouchableOpacity onPress={onViewModeButtonPress}>
-          <View style={tailwind('py-2')}>
+          <View className="py-2">
             {viewMode === 'list' ? (
               <SquaresFour size={22} color={getColor('text-gray-80')} />
             ) : (
@@ -303,3 +303,31 @@ export const DriveFolderScreenHeader: React.FC<DriveFolderScreenHeaderProps> = (
     </LayoutAnimationConfig>
   );
 };
+
+const styles = StyleSheet.create({
+  selectionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  navigationSelectionRow: {
+    paddingHorizontal: SELECTION_ROW_HORIZONTAL_PADDING,
+    marginTop: NAVIGATION_ROW_TOP_MARGIN,
+    marginBottom: NAVIGATION_ROW_BOTTOM_MARGIN,
+    height: NAVIGATION_ROW_HEIGHT,
+  },
+  navigationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: NAVIGATION_ROW_HORIZONTAL_PADDING,
+    marginTop: NAVIGATION_ROW_TOP_MARGIN,
+    marginBottom: NAVIGATION_ROW_BOTTOM_MARGIN,
+    height: NAVIGATION_ROW_HEIGHT,
+  },
+  fill: {
+    flex: 1,
+  },
+  searchBar: {
+    overflow: 'hidden',
+  },
+});

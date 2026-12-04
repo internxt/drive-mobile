@@ -2324,7 +2324,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - ReactNativeFs (2.36.2):
+  - ReactNativeFs (2.39.2):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -3270,7 +3270,7 @@ SPEC CHECKSUMS:
   ReactCommon: 02f6a489d5eb4ab79d7deba5cd4434e0ba351a07
   ReactNativeDependencies: 6738e602b46fd24aa453cd58267ec3bb8bf29d27
   ReactNativeEnrichedHtml: c8981b0b6bcee69cfc6536e5847a4f10e826831f
-  ReactNativeFs: be85e3ff79d1aec5a7cd80c818796a5123d96e1f
+  ReactNativeFs: 48dea2af8842528577d3ca1e8537e54ee95b1f3c
   rn-crypto: 4c27d5ae8ab4fad9a7f4c91fe7a6989172a09e82
   RNCAsyncStorage: 2ad919e88b8bc2cd80e8697ce66d04d006743283
   RNDateTimePicker: 7b2738f1e595f83c14580a11c476872755c5befc

@@ -5,11 +5,19 @@ import { AbortError } from 'src/network/errors';
 import { networkMonitorService, NetworkState, NetworkStateType } from 'src/services/NetworkMonitorService';
 import { HTTP_QUOTA_EXCEEDED } from 'src/services/common/httpStatusCodes';
 import { PhotoAssetScanner } from 'src/services/photos/PhotoAssetScanner';
+import { photoCloudBrowser } from 'src/services/photos/PhotoCloudBrowser';
 import { photoSyncManifestService } from 'src/services/photos/PhotoSyncManifestService';
 import { AssetUploadJob, PhotoUploadQueue } from 'src/services/photos/PhotoUploadQueue';
-import { PhotoUploadEvent, PhotoUploadResult, uploadSingleFile } from 'src/services/photos/PhotoUploadService';
+import { PhotoAssetFetchService } from 'src/services/photos/PhotoAssetFetchService';
+import {
+  PhotoUploadEvent,
+  PhotoUploadResult,
+  uploadCurrentPairedVideo,
+  uploadSingleFile,
+} from 'src/services/photos/PhotoUploadService';
 import { retryIncompleteBursts } from 'src/services/photos/burst/BurstUploadHandler';
-import { AssetSyncStatus, photosLocalDB } from 'src/services/photos/database/photosLocalDB';
+import { retryIncompleteLivePhotos } from 'src/services/photos/livePhoto/LivePhotoUploadHandler';
+import { AssetSyncStatus, photosLocalDB, SyncedUploadRefs } from 'src/services/photos/database/photosLocalDB';
 import { isPermissionActive } from 'src/services/photos/photoPermissionService';
 import { logger } from '../../../../services/common';
 import { RootState } from '../../../index';
@@ -37,7 +45,12 @@ export const evaluateNetworkPause = (
 };
 
 const buildUploadJobs = (
-  pendingAssets: Array<{ assetId: string; status: AssetSyncStatus; remoteFileId: string | null }>,
+  pendingAssets: Array<{
+    assetId: string;
+    status: AssetSyncStatus;
+    remoteFileId: string | null;
+    pairedVideoRemoteFileId: string | null;
+  }>,
   assetById: Map<string, MediaLibrary.Asset>,
 ): AssetUploadJob[] =>
   pendingAssets.flatMap((dbAsset) => {
@@ -52,15 +65,53 @@ const buildUploadJobs = (
         `[Upload] Asset ${dbAsset.assetId} is pending_edit but has no remote_file_id — DB may be corrupted`,
       );
     }
-    return dbAsset.remoteFileId ? [{ asset, existingRemoteFileId: dbAsset.remoteFileId }] : [{ asset }];
+    if (!dbAsset.remoteFileId) {
+      return [{ asset }];
+    }
+    return [
+      {
+        asset,
+        existingRemoteFileId: dbAsset.remoteFileId,
+        existingPairedVideoRemoteFileId: dbAsset.pairedVideoRemoteFileId ?? undefined,
+      },
+    ];
   });
+
+/**
+ * Deletes the cached copies of the video the Live Photo had before the upload, if any, and reloads its month from
+ * the cloud.
+ */
+const refreshPairedVideoInCloudIndex = async (
+  deviceId: string,
+  creationTime: number | null,
+  previousPairedVideoUuid: string | null,
+): Promise<void> => {
+  if (previousPairedVideoUuid) {
+    await PhotoAssetFetchService.evictCachedPairedVideo(previousPairedVideoUuid).catch((err) =>
+      logger.warn(`[Upload] Failed to delete the cached copies of ${previousPairedVideoUuid}: ${err}`),
+    );
+  }
+  photoCloudBrowser.queueMonthBackfill(deviceId, creationTime, 'after Live Photo video upload');
+};
 
 export const completeSyncForAsset = async (
   assetId: string,
   result: PhotoUploadResult,
   modificationTime: number,
+  deviceId: string | null,
 ): Promise<void> => {
   const status = result.burst ? null : await photosLocalDB.getStatus(assetId);
+
+  // Undefined fields here keep their existing asset_sync value only while the remote file is the
+  // same; when it changes, they are cleared (keepForSameRemoteFile in markSynced*'s SQL).
+  const uploadRefs: SyncedUploadRefs = {
+    thumbnailBucketId: result.thumbnail?.bucketId,
+    thumbnailBucketFile: result.thumbnail?.bucketFile,
+    thumbnailType: result.thumbnail?.type,
+    contentFileId: result.contentFileId,
+    bucket: result.bucketId,
+    folderUuid: result.folderUuid,
+  };
 
   if (result.burst) {
     await photosLocalDB.markSyncedBurst(
@@ -70,12 +121,13 @@ export const completeSyncForAsset = async (
       result.burst.burstId,
       result.burst.memberUuids,
       result.burst.memberUuids.length,
+      uploadRefs,
     );
   } else if (status?.isBurst) {
     // BURST: representative detected in discovery (is_burst=1) but exportBurstMembers returned 0
     // members — most likely limited photo access ("Selected Photos"). Mark synced with
     // memberCount=null so the retry pass re-attempts member export on the next upload cycle.
-    await photosLocalDB.markSyncedBurst(assetId, result.photoUuid, modificationTime, assetId, [], null);
+    await photosLocalDB.markSyncedBurst(assetId, result.photoUuid, modificationTime, assetId, [], null, uploadRefs);
   } else if (result.pairedVideoUuid !== undefined) {
     await photosLocalDB.markSyncedLivePhoto(
       assetId,
@@ -83,18 +135,46 @@ export const completeSyncForAsset = async (
       modificationTime,
       result.pairedVideoUuid,
       'synced',
+      uploadRefs,
     );
+    if (deviceId && status?.pairedVideoRemoteFileId) {
+      await refreshPairedVideoInCloudIndex(deviceId, status.creationTime, status.pairedVideoRemoteFileId);
+    }
   } else if (status?.isLivePhoto) {
-    await photosLocalDB.markSyncedLivePhoto(assetId, result.photoUuid, modificationTime, null, 'error');
+    const isSameDriveEntry = status.remoteFileId === result.photoUuid;
+    const keptPairedVideoRemoteFileId = isSameDriveEntry ? status.pairedVideoRemoteFileId : null;
+    await photosLocalDB.markSyncedLivePhoto(
+      assetId,
+      result.photoUuid,
+      modificationTime,
+      keptPairedVideoRemoteFileId,
+      keptPairedVideoRemoteFileId ? 'outdated' : 'error',
+      uploadRefs,
+    );
   } else {
-    await photosLocalDB.markSynced(assetId, result.photoUuid, modificationTime);
+    await photosLocalDB.markSynced(assetId, result.photoUuid, modificationTime, uploadRefs);
   }
+
+  // Always runs, regardless of which branch above wrote asset_sync — see recordSyncedAsset's
+  // docstring for why this replaced threading cloud-index data through every upload path.
+  await photoCloudBrowser
+    .recordSyncedAsset(assetId, deviceId)
+    .catch((err) => logger.warn(`[Upload] Failed to record cloud_asset entry for ${assetId}: ${err}`));
 };
 
-const hasRemainingAssets = async (isIOS: boolean): Promise<boolean> => {
+/** Whether some iOS burst is missing its members or some Live Photo is missing its current video. */
+export const hasIncompleteBackupWork = async (): Promise<boolean> => {
+  if (Platform.OS !== 'ios') {
+    return false;
+  }
+  const incompleteBursts = await photosLocalDB.getIncompleteBurstAssets();
+  const incompleteLivePhotos = await photosLocalDB.getIncompleteLivePhotos();
+  return incompleteBursts.length > 0 || incompleteLivePhotos.length > 0;
+};
+
+const hasRemainingAssets = async (): Promise<boolean> => {
   const remainingPending = await photosLocalDB.getPendingAssets();
-  const remainingBursts = isIOS ? await photosLocalDB.getIncompleteBurstAssets() : [];
-  return remainingPending.length > 0 || remainingBursts.length > 0;
+  return remainingPending.length > 0 || (await hasIncompleteBackupWork());
 };
 
 const isQuotaExceededError = (error: Error): boolean => (error as { status?: number })?.status === HTTP_QUOTA_EXCEEDED;
@@ -108,8 +188,9 @@ const finishAssetUpload = async (
   assetId: string,
   result: PhotoUploadResult,
   modificationTime: number,
+  deviceId: string | null,
 ): Promise<void> => {
-  await completeSyncForAsset(assetId, result, modificationTime);
+  await completeSyncForAsset(assetId, result, modificationTime, deviceId);
   dispatch(photosSlice.actions.removeUploadingAssetId(assetId));
   dispatch(photosSlice.actions.incrementTotalAssetsUploaded());
 };
@@ -119,8 +200,9 @@ const finishAssetUploadInCycle = async (
   assetId: string,
   result: PhotoUploadResult,
   modificationTime: number,
+  deviceId: string | null,
 ): Promise<void> => {
-  await finishAssetUpload(dispatch, assetId, result, modificationTime);
+  await finishAssetUpload(dispatch, assetId, result, modificationTime, deviceId);
   dispatch(photosSlice.actions.markAssetUploadCompleted(assetId));
 };
 
@@ -199,8 +281,16 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
           .map((asset) => asset.assetId),
       );
       const incompleteBurstAssets = isIOS ? await photosLocalDB.getIncompleteBurstAssets() : [];
-      logger.info(`[Upload] pending=${localDBPendingAssets.length} incompleteBursts=${incompleteBurstAssets.length}`);
-      if (localDBPendingAssets.length === 0 && incompleteBurstAssets.length === 0) {
+      const incompleteLivePhotos = isIOS ? await photosLocalDB.getIncompleteLivePhotos() : [];
+      logger.info(
+        `[Upload] pending=${localDBPendingAssets.length} incompleteBursts=${incompleteBurstAssets.length} ` +
+          `incompleteLivePhotos=${incompleteLivePhotos.length}`,
+      );
+      if (
+        localDBPendingAssets.length === 0 &&
+        incompleteBurstAssets.length === 0 &&
+        incompleteLivePhotos.length === 0
+      ) {
         dispatch(photosSlice.actions.setSyncStatus('synced'));
         return;
       }
@@ -212,7 +302,11 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
       const uploadAssetJobs = buildUploadJobs(localDBPendingAssets, assetById);
 
       dispatch(photosSlice.actions.setSyncStatus('uploading'));
-      dispatch(photosSlice.actions.setSessionUploadTotalAssets(uploadAssetJobs.length + incompleteBurstAssets.length));
+      dispatch(
+        photosSlice.actions.setSessionUploadTotalAssets(
+          uploadAssetJobs.length + incompleteBurstAssets.length + incompleteLivePhotos.length,
+        ),
+      );
 
       const applyBurstEvent = (assetId: string, event: PhotoUploadEvent) => {
         switch (event.type) {
@@ -243,16 +337,20 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
       // BURST: retry incomplete burst members before the main queue so the user sees the result
       // immediately (e.g. after granting full Photos access), without waiting for all pending assets.
       if (isIOS && !getState().photos.isPaused) {
-        const completedBursts = await retryIncompleteBursts({
-          deviceId,
-          photosBucket,
-          signal: uploadCycleAbortSignal,
-          uploadMember: uploadSingleFile,
-          onBurstEvent: applyBurstEvent,
-        });
-        for (let i = 0; i < completedBursts; i++) {
-          dispatch(photosSlice.actions.incrementSessionUploadedAssets());
-          dispatch(photosSlice.actions.incrementTotalAssetsUploaded());
+        try {
+          const completedBursts = await retryIncompleteBursts({
+            deviceId,
+            photosBucket,
+            signal: uploadCycleAbortSignal,
+            uploadMember: uploadSingleFile,
+            onBurstEvent: applyBurstEvent,
+          });
+          for (let i = 0; i < completedBursts; i++) {
+            dispatch(photosSlice.actions.incrementSessionUploadedAssets());
+            dispatch(photosSlice.actions.incrementTotalAssetsUploaded());
+          }
+        } catch (error) {
+          logger.error('[Upload] Failed to retry the incomplete bursts', error);
         }
       }
 
@@ -275,7 +373,7 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
         },
         onAssetDone: async (assetId, result, modificationTime) => {
           lastDispatchedUploadProgressStep.delete(assetId);
-          await finishAssetUploadInCycle(dispatch, assetId, result, modificationTime);
+          await finishAssetUploadInCycle(dispatch, assetId, result, modificationTime, deviceId);
           dispatch(photosSlice.actions.incrementSessionUploadedAssets());
           photoSyncManifestService
             .maybeUploadManifest(deviceId, photosBucket)
@@ -290,6 +388,34 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
           }
         },
       });
+
+      const canRetryLivePhotos =
+        incompleteLivePhotos.length > 0 &&
+        !uploadCycleAbortSignal.aborted &&
+        !getState().photos.isPaused &&
+        getState().photos.disabledReason === null;
+      if (canRetryLivePhotos) {
+        try {
+          const livePhotoRetryResult = await retryIncompleteLivePhotos({
+            incompleteLivePhotos,
+            deviceId,
+            photosBucket,
+            signal: uploadCycleAbortSignal,
+            uploadPairedVideo: uploadCurrentPairedVideo,
+            isQuotaExceededError,
+            onPairedVideoUploaded: ({ creationTime, previousPairedVideoUuid }) =>
+              refreshPairedVideoInCloudIndex(deviceId, creationTime, previousPairedVideoUuid),
+          });
+          for (let i = 0; i < livePhotoRetryResult.completedCount; i++) {
+            dispatch(photosSlice.actions.incrementSessionUploadedAssets());
+          }
+          if (livePhotoRetryResult.isQuotaExceeded) {
+            dispatch(photosSlice.actions.pauseForQuotaExceeded());
+          }
+        } catch (error) {
+          logger.error('[Upload] Failed to retry the incomplete Live Photos', error);
+        }
+      }
 
       const {
         isPaused: finalIsPaused,
@@ -311,7 +437,7 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
           .uploadManifest(deviceId, photosBucket)
           .catch((err) => logger.error('[Upload] Failed to upload sync manifest', err));
       }
-      if (!finalIsPaused && finalDisabledReason === null && hasUploadSomeAssets && (await hasRemainingAssets(isIOS))) {
+      if (!finalIsPaused && finalDisabledReason === null && hasUploadSomeAssets && (await hasRemainingAssets())) {
         logger.info('[Upload] Work remains after this cycle — restarting');
         dispatch(runBackupCycleThunk());
       }
@@ -378,7 +504,7 @@ export const uploadAssetsManuallyThunk = createAsyncThunk<
         dispatch(photosSlice.actions.setAssetUploadProgress({ assetId, progress: ratio }));
       },
       onAssetDone: async (assetId, result, modificationTime) => {
-        await finishAssetUpload(dispatch, assetId, result, modificationTime);
+        await finishAssetUpload(dispatch, assetId, result, modificationTime, deviceId);
       },
       onAssetError: async (assetId, error) => {
         const errorOutcome = await handleAssetUploadError(dispatch, assetId, error);

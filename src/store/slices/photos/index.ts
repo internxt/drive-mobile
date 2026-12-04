@@ -1,6 +1,5 @@
 import { AxiosResponseError } from '@internxt/sdk/dist/shared/types/errors';
 import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { Platform } from 'react-native';
 import appService from 'src/services/AppService';
 import asyncStorageService from 'src/services/AsyncStorageService';
 import errorService from 'src/services/ErrorService';
@@ -12,6 +11,7 @@ import { PhotoDeduplicator } from 'src/services/photos/PhotoDeduplicator';
 import { PhotoDeviceManager } from 'src/services/photos/PhotoDeviceId';
 import { photoSyncManifestService } from 'src/services/photos/PhotoSyncManifestService';
 import { PhotoUploadQueue } from 'src/services/photos/PhotoUploadQueue';
+import { PhotosDatabaseClosedError } from 'src/services/photos/errors';
 import { BurstNativeModule } from 'src/services/photos/burst/BurstNativeModule';
 import { photosLocalDB } from 'src/services/photos/database/photosLocalDB';
 import {
@@ -24,7 +24,7 @@ import { AsyncStorageKey } from 'src/types';
 import { logger } from '../../../services/common';
 import { RootState } from '../../index';
 import { hasPhotosFeatureAccess } from './selectors';
-import { evaluateNetworkPause, runUploadThunk } from './thunks/upload';
+import { evaluateNetworkPause, hasIncompleteBackupWork, runUploadThunk } from './thunks/upload';
 export { uploadAssetsManuallyThunk } from './thunks/upload';
 export { runUploadThunk };
 
@@ -114,6 +114,7 @@ const persistPhotosSettings = async (state: PhotosState): Promise<void> => {
 };
 
 let unsubscribeNetworkRecovery: (() => void) | null = null;
+let unsubscribeCloudIndexUpdates: (() => void) | null = null;
 
 export const hydratePhotosStateThunk = createAsyncThunk<void, void, { state: RootState }>(
   'photos/setState',
@@ -129,6 +130,11 @@ export const hydratePhotosStateThunk = createAsyncThunk<void, void, { state: Roo
         logger.info('[Photos] Network recovered — resuming backup cycle');
         dispatch(runBackupCycleThunk());
       }
+    });
+
+    unsubscribeCloudIndexUpdates?.();
+    unsubscribeCloudIndexUpdates = photoCloudBrowser.subscribeToCloudIndexUpdates(() => {
+      dispatch(photosSlice.actions.incrementCloudFetchRevision());
     });
 
     await photosLocalDB.init();
@@ -229,11 +235,12 @@ export const checkPermissionRevocationThunk = createAsyncThunk<void, void, { sta
 
 export const initDeviceIdThunk = createAsyncThunk<string, void, { state: RootState }>(
   'photos/initDeviceId',
-  async (_, { dispatch }) => {
+  async (_, { getState, dispatch }) => {
     try {
       const { deviceId, bucket } = await PhotoDeviceManager.ensureDeviceFolder();
       dispatch(photosSlice.actions.setDeviceId(deviceId));
       dispatch(photosSlice.actions.setPhotosBucket(bucket));
+      await persistPhotosSettings(getState().photos);
       return deviceId;
     } catch (err) {
       if (err instanceof AxiosResponseError && err.status === HTTP_PAYMENT_REQUIRED) {
@@ -301,7 +308,10 @@ export const runDiscoveryThunk = createAsyncThunk<void, void, { state: RootState
         photosLocalDB.markPendingEditBulk(editedAssets.map(transformToPendingEntry)),
       ]);
       const localAssetIdSet = new Set(scannedAssets.map((a) => a.id));
-      const orphanedAssetsSyncRemovedCount = await photosLocalDB.cleanupOrphanedAssetSync(localAssetIdSet);
+      const orphanedAssetsSyncRemovedCount = await photoCloudBrowser.cleanupOrphanedAssetSync(
+        localAssetIdSet,
+        getState().photos.deviceId,
+      );
       if (orphanedAssetsSyncRemovedCount > 0) {
         logger.info(
           `[Discovery] Removed ${orphanedAssetsSyncRemovedCount} asset_sync entries for locally deleted assets`,
@@ -321,6 +331,10 @@ export const runDiscoveryThunk = createAsyncThunk<void, void, { state: RootState
         `[Discovery] Complete — scanned: ${scannedAssets.length}, new: ${newAssets.length}, edited: ${editedAssets.length}`,
       );
     } catch (error) {
+      if (error instanceof PhotosDatabaseClosedError) {
+        logger.info('[Discovery] Stopped: database closed');
+        return;
+      }
       logger.error('[Discovery] Failed', { error });
       dispatch(photosSlice.actions.setSyncStatus('error'));
     }
@@ -335,6 +349,12 @@ export const runFullCloudHistorySyncThunk = createAsyncThunk<void, { force?: boo
     dispatch(photosSlice.actions.setIsFetchingCloudHistory(true));
     try {
       await photosLocalDB.init();
+
+      const seededDayFolders = await photosLocalDB.seedDayFoldersFromCloudAssets();
+      if (seededDayFolders > 0) {
+        logger.info(`[CloudDelta] Seeded ${seededDayFolders} day folder(s) from the local cloud index`);
+      }
+
       await photoCloudBrowser.syncAllHistory({
         force,
         onMonthFetched: () => dispatch(photosSlice.actions.incrementCloudFetchRevision()),
@@ -342,14 +362,24 @@ export const runFullCloudHistorySyncThunk = createAsyncThunk<void, { force?: boo
         currentDeviceId: getState().photos.deviceId ?? undefined,
       });
       logger.info('[CloudHistorySync] Full history sync complete');
+
+      await photoCloudBrowser.syncDeltaChanges({
+        isCancelled: () => !getState().photos.enabled,
+        currentDeviceId: getState().photos.deviceId ?? undefined,
+        onMonthFetched: () => dispatch(photosSlice.actions.incrementCloudFetchRevision()),
+      });
     } catch (error) {
+      if (error instanceof PhotosDatabaseClosedError) {
+        logger.info('[CloudHistorySync] Stopped: database closed');
+        return;
+      }
       logger.error('[CloudHistorySync] Error during full cloud history sync', { error });
     } finally {
       dispatch(photosSlice.actions.setIsFetchingCloudHistory(false));
     }
   },
   {
-    condition: (_, { getState }) => !getState().photos.isFetchingCloudHistory,
+    condition: (_, { getState }) => getState().photos.enabled && !getState().photos.isFetchingCloudHistory,
   },
 );
 
@@ -369,13 +399,14 @@ export const forceRefreshThunk = createAsyncThunk<void, void, { state: RootState
     dispatch(runFullCloudHistorySyncThunk({ force: true }));
 
     await photosLocalDB.resetErrorsToPending();
+    await photosLocalDB.resetPairedVideoAttempts();
     dispatch(photosSlice.actions.setAssetUploadErroredCount(await photosLocalDB.getAssetUploadErroredCount()));
     await dispatch(runDiscoveryThunk()).unwrap();
     const pending = getState().photos.pendingBackupAssets;
-    const incompleteBursts = Platform.OS === 'ios' ? await photosLocalDB.getIncompleteBurstAssets() : [];
-    if (pending > 0 || incompleteBursts.length > 0) {
+    const hasIncompleteWork = await hasIncompleteBackupWork();
+    if (pending > 0 || hasIncompleteWork) {
       logger.info(
-        `[ForceRefresh] Discovery found ${pending} pending assets, ${incompleteBursts.length} incomplete bursts — starting upload`,
+        `[ForceRefresh] Discovery found ${pending} pending assets, incomplete bursts or Live Photos: ${hasIncompleteWork} — starting upload`,
       );
       await dispatch(runUploadThunk()).unwrap();
     } else {
@@ -428,8 +459,7 @@ export const runBackupCycleThunk = createAsyncThunk<void, void, { state: RootSta
       return;
     }
 
-    const incompleteBursts = Platform.OS === 'ios' ? await photosLocalDB.getIncompleteBurstAssets() : [];
-    if (pendingBackupAssets > 0 || incompleteBursts.length > 0) {
+    if (pendingBackupAssets > 0 || (await hasIncompleteBackupWork())) {
       await dispatch(runUploadThunk());
     }
   },
@@ -585,6 +615,8 @@ export const signOutThunk = createAsyncThunk<void, void, { state: RootState }>(
     if (deviceId && photosBucket) {
       await photoSyncManifestService.uploadManifest(deviceId, photosBucket).catch(errorService.reportError);
     }
+
+    photosLocalDB.close();
 
     await Promise.all([photosLocalDB.reset(), photosLocalDB.resetCloudAssets()]).catch(errorService.reportError);
     dispatch(photosActions.resetState());

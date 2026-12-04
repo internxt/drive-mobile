@@ -2,6 +2,7 @@ import * as MediaLibrary from 'expo-media-library/legacy';
 import { isVideoExtension } from 'src/services/drive/file/utils/exifHelpers';
 import { CloudAssetEntry } from 'src/services/photos/database/photosLocalDB';
 import { isLivePhotoAsset } from 'src/services/photos/livePhoto.constants';
+import { resolveAssetCreationTime } from 'src/services/photos/utils/resolveAssetCreationTime';
 import { PhotosDisabledReason, PhotoSyncStatus } from 'src/store/slices/photos';
 import { GroupSyncStatus } from '../components/GroupHeader/PhotosGroupHeader';
 import { TimelineDateGroup } from '../components/PhotosTimeline';
@@ -172,6 +173,7 @@ export const cloudEntryToPhotoItem = (entry: CloudAssetEntry): CloudPhotoItem =>
   thumbnailType: entry.thumbnailType,
   deviceId: entry.deviceId,
   folderDate: entry.folderDate,
+  creationTimeApi: entry.creationTimeApi,
   fileName: entry.fileName,
   isLivePhoto: entry.isLivePhoto,
   pairedVideoRemoteFileId: entry.pairedRemoteFileId ?? undefined,
@@ -180,6 +182,15 @@ export const cloudEntryToPhotoItem = (entry: CloudAssetEntry): CloudPhotoItem =>
   uploadedAt: entry.uploadedAt,
   isFavorite: entry.isFavorite ?? false,
 });
+
+const getTimelineItemTimestamp = (item: TimelinePhotoItem): number =>
+  item.type === 'cloud-only' ? (resolveAssetCreationTime(item.creationTimeApi, item.folderDate) ?? item.folderDate) : item.createdAt;
+
+const sortByRealTimeDesc = (photos: TimelinePhotoItem[]): TimelinePhotoItem[] =>
+  [...photos].sort((a, b) => {
+    const diff = getTimelineItemTimestamp(b) - getTimelineItemTimestamp(a);
+    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+  });
 
 export const mergeCloudIntoGroups = (localGroups: PhotoDateGroup[], cloudItems: CloudPhotoItem[]): PhotoDateGroup[] => {
   if (cloudItems.length === 0) return localGroups;
@@ -204,16 +215,112 @@ export const mergeCloudIntoGroups = (localGroups: PhotoDateGroup[], cloudItems: 
     if (!extra) {
       return group; // no cloud additions — preserve reference so FlashList skips these cells
     }
-    return { ...group, photos: [...group.photos, ...extra] };
+    return { ...group, photos: sortByRealTimeDesc([...group.photos, ...extra]) };
   });
 
   for (const [key, photos] of cloudByKey) {
     if (processedKeys.has(key)) continue;
     const date = new Date(key);
-    result.push({ id: key, label: getDateLabel(date, now), photos });
+    result.push({ id: key, label: getDateLabel(date, now), photos: sortByRealTimeDesc(photos) });
   }
 
   return result.sort((a, b) => new Date(b.id).getTime() - new Date(a.id).getTime());
+};
+
+/** Keeps the cloud items whose folder date falls on a local day after the day of `timestamp`. */
+export const filterCloudItemsAfterDayOf = (cloudItems: CloudPhotoItem[], timestamp: number): CloudPhotoItem[] => {
+  const nextDayStart = new Date(timestamp);
+  nextDayStart.setHours(0, 0, 0, 0);
+  nextDayStart.setDate(nextDayStart.getDate() + 1);
+  const nextDayStartTime = nextDayStart.getTime();
+  return cloudItems.filter((item) => item.folderDate >= nextDayStartTime);
+};
+
+/**
+ * Removes from `groups` the photos missing from `displayedPhotoIds` that come before
+ * `firstVisiblePhotoId`, and drops the groups left empty. Returns `groups` unchanged when nothing is
+ * removed or when `firstVisiblePhotoId` is not in `groups`.
+ */
+export const withholdPhotosInsertedAbove = ({
+  groups,
+  displayedPhotoIds,
+  firstVisiblePhotoId,
+}: {
+  groups: TimelineDateGroup[];
+  displayedPhotoIds: Set<string>;
+  firstVisiblePhotoId: string;
+}): TimelineDateGroup[] => {
+  const keptGroups: TimelineDateGroup[] = [];
+  let hasWithheldPhotos = false;
+  let isBeforeFirstVisiblePhoto = true;
+
+  for (const timelineGroup of groups) {
+    if (!isBeforeFirstVisiblePhoto) {
+      keptGroups.push(timelineGroup);
+      continue;
+    }
+
+    const keptPhotos: TimelinePhotoItem[] = [];
+    for (const photo of timelineGroup.group.photos) {
+      if (photo.id === firstVisiblePhotoId) {
+        isBeforeFirstVisiblePhoto = false;
+      }
+      if (isBeforeFirstVisiblePhoto && !displayedPhotoIds.has(photo.id)) {
+        hasWithheldPhotos = true;
+        continue;
+      }
+      keptPhotos.push(photo);
+    }
+
+    if (keptPhotos.length === timelineGroup.group.photos.length) {
+      keptGroups.push(timelineGroup);
+    } else if (keptPhotos.length > 0) {
+      keptGroups.push({ ...timelineGroup, group: { ...timelineGroup.group, photos: keptPhotos } });
+    }
+  }
+
+  if (!hasWithheldPhotos || isBeforeFirstVisiblePhoto) {
+    return groups;
+  }
+  return keptGroups;
+};
+
+export interface WithheldPhotoPositions {
+  positionById: Map<string, number>;
+  lastWithheldPosition: number;
+}
+
+/**
+ * Position of every photo of `groups` in timeline order, and the position of the last photo that
+ * `withholdPhotosInsertedAbove` holds back with the same arguments, or -1 when none is held back.
+ */
+export const getWithheldPhotoPositions = ({
+  groups,
+  displayedPhotoIds,
+  firstVisiblePhotoId,
+}: {
+  groups: TimelineDateGroup[];
+  displayedPhotoIds: Set<string>;
+  firstVisiblePhotoId: string;
+}): WithheldPhotoPositions => {
+  const positionById = new Map<string, number>();
+  let lastWithheldPosition = -1;
+  let isBeforeFirstVisiblePhoto = true;
+
+  for (const timelineGroup of groups) {
+    for (const photo of timelineGroup.group.photos) {
+      const position = positionById.size;
+      positionById.set(photo.id, position);
+      if (photo.id === firstVisiblePhotoId) {
+        isBeforeFirstVisiblePhoto = false;
+      }
+      if (isBeforeFirstVisiblePhoto && !displayedPhotoIds.has(photo.id)) {
+        lastWithheldPosition = position;
+      }
+    }
+  }
+
+  return { positionById, lastWithheldPosition: isBeforeFirstVisiblePhoto ? -1 : lastWithheldPosition };
 };
 
 export interface GroupBoundary {
@@ -242,14 +349,30 @@ export const buildFlatTimeline = (groups: TimelineDateGroup[]): FlatTimeline => 
   return { photos, boundaries };
 };
 
-export const findGroupForIndex = (boundaries: GroupBoundary[], itemIndex: number): GroupBoundary | undefined => {
-  let result: GroupBoundary | undefined;
-  for (const boundary of boundaries) {
-    if (boundary.startIndex <= itemIndex) {
-      result = boundary;
+/**
+ * Last item at or before the given index, or undefined when the index precedes every item. Runs a
+ * binary search.
+ *
+ * @param entries entries ordered by `startIndex` ascending.
+ * @param index item index in the flat timeline.
+ */
+export const findLastAtOrBefore = <T extends { startIndex: number }>(entries: T[], index: number): T | undefined => {
+  let low = 0;
+  let high = entries.length - 1;
+  let lastMatchingEntry: T | undefined;
+
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if (entries[middle].startIndex <= index) {
+      lastMatchingEntry = entries[middle];
+      low = middle + 1;
     } else {
-      break;
+      high = middle - 1;
     }
   }
-  return result;
+
+  return lastMatchingEntry;
 };
+
+export const findGroupForIndex = (boundaries: GroupBoundary[], itemIndex: number): GroupBoundary | undefined =>
+  findLastAtOrBefore(boundaries, itemIndex);

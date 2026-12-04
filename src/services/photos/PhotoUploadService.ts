@@ -12,7 +12,7 @@ import { uploadService } from 'src/services/common/network/upload/upload.service
 import fileSystemService from 'src/services/FileSystemService';
 import { logger } from '../common';
 import { uploadBurstMembersForExistingRepresentative, uploadBurstMembersIfBurst } from './burst/BurstUploadHandler';
-import { FileAlreadyExistsError } from './errors';
+import { BucketUploadError, FileAlreadyExistsError } from './errors';
 import { getPairedVideoPlainNameFromPhoto, isLivePhotoAsset } from './livePhoto.constants';
 import { exportLivePhotoComponents } from './LivePhotoNativeModule';
 import { photoBackupFolders } from './PhotoBackupFolders';
@@ -54,6 +54,16 @@ export interface PhotoUploadResult {
   photoUuid: string;
   pairedVideoUuid?: string;
   burst?: { burstId: string; memberUuids: string[] };
+  /**
+   * Thumbnail/content refs already computed by this upload/replace call. Undefined whenever
+   * this call didn't generate them itself (e.g. the `FileAlreadyExistsError` recovery path, or a
+   * failed thumbnail upload).
+   */
+  thumbnail?: UploadedThumbnailRef;
+  contentFileId?: string;
+  bucketId?: string;
+  /** uuid of the day folder the asset landed in, so `cloud_asset` can be written without a fetch. */
+  folderUuid?: string;
 }
 
 /**
@@ -67,6 +77,10 @@ interface UploadOptions {
   onProgress?: (ratio: number) => void;
   signal?: AbortSignal;
   onEvent?: (event: PhotoUploadEvent) => void;
+}
+
+interface ReplaceOptions extends UploadOptions {
+  existingPairedVideoRemoteFileId?: string;
 }
 
 const resolveLocalPath = async (
@@ -95,7 +109,7 @@ const resolveLocalPath = async (
   return { localPath: stripFileScheme(uri) };
 };
 
-export const uploadSingleFile = async (params: {
+interface UploadSingleFileParams {
   localFilePath: string;
   folderUuid: string;
   plainName: string;
@@ -105,7 +119,20 @@ export const uploadSingleFile = async (params: {
   credentials: UploadCredentials;
   onProgress?: (ratio: number) => void;
   signal?: AbortSignal;
-}): Promise<string> => {
+}
+
+const toBucketUploadError = (uploadError: unknown, fileName: string): BucketUploadError => {
+  const reason = uploadError instanceof Error ? uploadError.message : String(uploadError);
+  return new BucketUploadError(fileName, reason, (uploadError as { status?: number } | undefined)?.status);
+};
+
+/**
+ * Same as `uploadSingleFile`, plus the bucket file id of the uploaded content. `contentFileId` is
+ * undefined when a file with the same name already existed in the folder and nothing was uploaded.
+ */
+const uploadSingleFileWithContentId = async (
+  params: UploadSingleFileParams,
+): Promise<{ uuid: string; contentFileId?: string }> => {
   const {
     localFilePath,
     folderUuid,
@@ -123,7 +150,7 @@ export const uploadSingleFile = async (params: {
 
   const { existentFiles } = await uploadService.checkFileExistence(folderUuid, [{ plainName, type: fileExtension }]);
   if (existentFiles.length > 0) {
-    return existentFiles[0].uuid;
+    return { uuid: existentFiles[0].uuid };
   }
 
   let fileId: string;
@@ -138,11 +165,10 @@ export const uploadSingleFile = async (params: {
     );
   } catch (uploadError) {
     if (uploadError instanceof Error && uploadError.name !== 'Error') throw uploadError;
-    const message = uploadError instanceof Error ? uploadError.message : String(uploadError);
-    throw new Error(`Bucket upload failed for ${plainName}.${fileExtension}: ${message}`);
+    throw toBucketUploadError(uploadError, `${plainName}.${fileExtension}`);
   }
 
-  return createFileEntryOrFetchExisting({
+  const { uuid, isExistingEntry } = await createFileEntryOrFetchExisting({
     fileId,
     type: fileExtension,
     size: fileStat.size,
@@ -152,7 +178,11 @@ export const uploadSingleFile = async (params: {
     modificationTime: modificationIso,
     creationTime: creationIso,
   });
+  return isExistingEntry ? { uuid } : { uuid, contentFileId: fileId };
 };
+
+export const uploadSingleFile = async (params: UploadSingleFileParams): Promise<string> =>
+  (await uploadSingleFileWithContentId(params)).uuid;
 
 const uploadAssetToBucket = async (
   asset: MediaLibrary.Asset,
@@ -180,7 +210,7 @@ const uploadAssetToBucket = async (
   const { existentFiles } = await uploadService.checkFileExistence(folderUuid, [{ plainName, type: fileExtension }]);
   if (existentFiles.length > 0) {
     await cleanupTempFile(tempPath);
-    throw new FileAlreadyExistsError(`${plainName}.${fileExtension}`, existentFiles[0].uuid);
+    throw new FileAlreadyExistsError(`${plainName}.${fileExtension}`, existentFiles[0].uuid, folderUuid);
   }
 
   let fileId: string;
@@ -198,8 +228,7 @@ const uploadAssetToBucket = async (
     if (uploadError instanceof Error && uploadError.name !== 'Error') {
       throw uploadError;
     }
-    const message = uploadError instanceof Error ? uploadError.message : String(uploadError);
-    throw new Error(`Bucket upload failed for ${asset.filename}: ${message}`);
+    throw toBucketUploadError(uploadError, asset.filename);
   }
 
   return {
@@ -297,14 +326,14 @@ const createFileEntryOrFetchExisting = async (params: {
   folderUuid: string;
   modificationTime: string;
   creationTime: string;
-}): Promise<string> => {
+}): Promise<{ uuid: string; isExistingEntry: boolean }> => {
   const { plainName, type, folderUuid } = params;
   try {
     const driveFile = await uploadService.createFileEntry({
       ...params,
       encryptVersion: EncryptionVersion.Aes03,
     });
-    return driveFile.uuid;
+    return { uuid: driveFile.uuid, isExistingEntry: false };
   } catch (err) {
     if ((err as { status?: number })?.status !== HTTP_CONFLICT) {
       throw err;
@@ -313,7 +342,7 @@ const createFileEntryOrFetchExisting = async (params: {
     if (!existentFiles[0]?.uuid) {
       throw err;
     }
-    return existentFiles[0].uuid;
+    return { uuid: existentFiles[0].uuid, isExistingEntry: true };
   }
 };
 
@@ -360,7 +389,7 @@ const uploadPairedVideo = async (params: {
  * Uploads a file's bytes and swaps them into an existing Drive entry, falling back to creating
  * a new entry if the existing one was deleted or trashed.
  * @param params.localFilePath - Path of the local file to upload.
- * @param params.thumbnailSource - Path/URI to generate the thumbnail from.
+ * @param params.thumbnailSource - Path/URI to generate the thumbnail from. Without it, no thumbnail is uploaded.
  * @param params.existingRemoteFileId - UUID of the Drive entry to replace.
  * @param params.plainName - File name without extension.
  * @param params.fileExtension - File extension, without the leading dot.
@@ -372,11 +401,13 @@ const uploadPairedVideo = async (params: {
  * @param params.credentials - Encryption key and bridge credentials for the upload.
  * @param params.onProgress - Called with the upload progress ratio (0-1).
  * @param params.signal - Aborts the upload when triggered.
- * @returns UUID of the replaced or newly created Drive entry.
+ * @returns UUID of the replaced or newly created Drive entry, plus the content/thumbnail refs
+ *   this call generated. `thumbnail` is null when there is no `thumbnailSource`.
+ *   `folderUuid` is set only when the content ends up in another entry of `folderUuid`, new or reused.
  */
 const replaceRemoteFile = async (params: {
   localFilePath: string;
-  thumbnailSource: string;
+  thumbnailSource?: string;
   existingRemoteFileId: string;
   plainName: string;
   fileExtension: string;
@@ -388,7 +419,13 @@ const replaceRemoteFile = async (params: {
   credentials: UploadCredentials;
   onProgress?: (ratio: number) => void;
   signal?: AbortSignal;
-}): Promise<string> => {
+}): Promise<{
+  photoUuid: string;
+  contentFileId: string;
+  bucketId: string;
+  thumbnail: UploadedThumbnailRef | null;
+  folderUuid?: string;
+}> => {
   const {
     localFilePath,
     thumbnailSource,
@@ -419,35 +456,126 @@ const replaceRemoteFile = async (params: {
     if (uploadError instanceof Error && uploadError.name !== 'Error') {
       throw uploadError;
     }
-    const message = uploadError instanceof Error ? uploadError.message : String(uploadError);
-    throw new Error(`Bucket upload failed for ${plainName}.${fileExtension}: ${message}`);
+    throw toBucketUploadError(uploadError, `${plainName}.${fileExtension}`);
   }
 
   let photoUuid = existingRemoteFileId;
+  let createdFolderUuid: string | undefined;
+  let thumbnail: UploadedThumbnailRef | null;
   try {
     await uploadService.replaceFileEntry(existingRemoteFileId, { fileId, size: fileSize });
-    await uploadThumbnailForAsset(thumbnailSource, fileExtension, existingRemoteFileId, credentials);
+    thumbnail = thumbnailSource
+      ? await uploadThumbnailForAsset(thumbnailSource, fileExtension, existingRemoteFileId, credentials)
+      : null;
   } catch (replaceError) {
     if (!isDeletedOrTrashedError(replaceError)) {
       logger.error(`Failed to replace file entry for ${existingRemoteFileId}:`, replaceError);
       throw replaceError;
     }
-    const driveFile = await uploadService.createFileEntry({
+    const { uuid: recreatedFileUuid, isExistingEntry } = await createFileEntryOrFetchExisting({
       fileId,
       type: fileExtension,
       size: fileSize,
       plainName,
       bucket: bucketId,
       folderUuid,
-      encryptVersion: EncryptionVersion.Aes03,
       modificationTime: modificationIso,
       creationTime: creationIso,
     });
-    await uploadThumbnailForAsset(thumbnailSource, fileExtension, driveFile.uuid, credentials);
-    photoUuid = driveFile.uuid;
+    if (isExistingEntry) {
+      await uploadService.replaceFileEntry(recreatedFileUuid, { fileId, size: fileSize });
+    }
+    thumbnail = thumbnailSource
+      ? await uploadThumbnailForAsset(thumbnailSource, fileExtension, recreatedFileUuid, credentials)
+      : null;
+    photoUuid = recreatedFileUuid;
+    createdFolderUuid = folderUuid;
   }
 
-  return photoUuid;
+  return { photoUuid, contentFileId: fileId, bucketId, thumbnail, folderUuid: createdFolderUuid };
+};
+
+export interface PairedVideoUploadParams {
+  videoLocalPath: string;
+  videoFileName: string;
+  photoPlainName: string;
+  existingPairedVideoRemoteFileId?: string;
+  folderUuid: string;
+  creationIso: string;
+  modificationIso: string;
+  credentials: UploadCredentials;
+  signal?: AbortSignal;
+}
+
+/**
+ * Puts the current content of a Live Photo video in Drive. Replaces the content of the existing video when
+ * there is one (by id, or else by name in the folder) and uploads a new file otherwise.
+ * @returns UUID of the video entry in Drive, which is new if the previous one was trashed.
+ * @throws Any upload error, including cancellation.
+ */
+export const uploadCurrentPairedVideo = async (params: PairedVideoUploadParams): Promise<string> => {
+  const {
+    videoLocalPath,
+    videoFileName,
+    photoPlainName,
+    existingPairedVideoRemoteFileId,
+    folderUuid,
+    creationIso,
+    modificationIso,
+    credentials,
+    signal,
+  } = params;
+  const { fileExtension } = splitFileNameAndExtension(videoFileName);
+  const plainName = getPairedVideoPlainNameFromPhoto(photoPlainName);
+
+  const replaceVideoContent = async (existingRemoteFileId: string): Promise<string> => {
+    const videoFileStat = await fileSystemService.stat(videoLocalPath);
+    const { photoUuid: pairedVideoUuid } = await replaceRemoteFile({
+      localFilePath: videoLocalPath,
+      existingRemoteFileId,
+      plainName,
+      fileExtension,
+      fileSize: videoFileStat.size,
+      folderUuid,
+      bucketId: credentials.bucketId,
+      modificationIso,
+      creationIso,
+      credentials,
+      signal,
+    });
+    return pairedVideoUuid;
+  };
+
+  if (existingPairedVideoRemoteFileId) {
+    return replaceVideoContent(existingPairedVideoRemoteFileId);
+  }
+  const { uuid, contentFileId } = await uploadSingleFileWithContentId({
+    localFilePath: videoLocalPath,
+    folderUuid,
+    plainName,
+    fileExtension,
+    creationIso,
+    modificationIso,
+    credentials,
+    signal,
+  });
+  const isExistingFileReused = contentFileId === undefined;
+  return isExistingFileReused ? replaceVideoContent(uuid) : uuid;
+};
+
+/**
+ * Same as `uploadCurrentPairedVideo`, but logs the error and resolves to null instead of throwing.
+ */
+const replacePairedVideo = async (params: PairedVideoUploadParams): Promise<string | null> => {
+  try {
+    return await uploadCurrentPairedVideo(params);
+  } catch (err) {
+    logger.error(
+      `[PhotoUploadService] Failed to replace Live Photo paired video for photo "${params.photoPlainName}":`,
+      err,
+    );
+    return null;
+  }
 };
 
 export const PhotoUploadService = {
@@ -490,7 +618,7 @@ export const PhotoUploadService = {
           const { encryptionKey, bridgeUser, bridgePass } = getEnvironmentConfigFromUser(user);
           const credentials: UploadCredentials = { bucketId: photosBucket, encryptionKey, bridgeUser, bridgePass };
 
-          const photoUuid = await uploadSingleFile({
+          const { uuid: photoUuid, contentFileId } = await uploadSingleFileWithContentId({
             localFilePath: photoLocalPath,
             folderUuid,
             plainName,
@@ -502,7 +630,7 @@ export const PhotoUploadService = {
             signal,
           });
 
-          await uploadThumbnailForAsset(asset.uri, fileExtension, photoUuid, credentials);
+          const thumbnail = await uploadThumbnailForAsset(asset.uri, fileExtension, photoUuid, credentials);
 
           const pairedVideoUuid = await uploadPairedVideo({
             videoLocalPath,
@@ -515,7 +643,14 @@ export const PhotoUploadService = {
             signal,
           });
 
-          return { photoUuid, pairedVideoUuid: pairedVideoUuid ?? undefined };
+          return {
+            photoUuid,
+            pairedVideoUuid: pairedVideoUuid ?? undefined,
+            thumbnail: thumbnail ?? undefined,
+            contentFileId,
+            bucketId: credentials.bucketId,
+            folderUuid,
+          };
         } finally {
           await cleanupTempFile(photoLocalPath);
           await cleanupTempFile(videoLocalPath);
@@ -539,7 +674,7 @@ export const PhotoUploadService = {
           uploadMember: uploadSingleFile,
           onEvent,
         });
-        return { photoUuid: err.existingUuid, ...(burst ? { burst } : {}) };
+        return { photoUuid: err.existingUuid, ...(burst ? { burst } : {}), folderUuid: err.folderUuid };
       }
       throw err;
     }
@@ -559,7 +694,7 @@ export const PhotoUploadService = {
     } = fileUploadResult;
 
     try {
-      const photoUuid = await createFileEntryOrFetchExisting({
+      const { uuid: photoUuid, isExistingEntry } = await createFileEntryOrFetchExisting({
         fileId,
         type: fileExtension,
         size: fileSize,
@@ -570,7 +705,7 @@ export const PhotoUploadService = {
         creationTime: creationIso,
       });
 
-      await uploadThumbnailForAsset(thumbnailSource, fileExtension, photoUuid, credentials);
+      const thumbnail = await uploadThumbnailForAsset(thumbnailSource, fileExtension, photoUuid, credentials);
 
       logger.info(`[PhotoUploadService] BURST block reached — assetId=${asset.id} plainName=${plainName}`);
       const burst = await uploadBurstMembersIfBurst({
@@ -585,7 +720,14 @@ export const PhotoUploadService = {
         onEvent,
       });
 
-      return { photoUuid, ...(burst ? { burst } : {}) };
+      return {
+        photoUuid,
+        ...(burst ? { burst } : {}),
+        thumbnail: thumbnail ?? undefined,
+        contentFileId: isExistingEntry ? undefined : fileId,
+        bucketId,
+        folderUuid,
+      };
     } finally {
       await cleanupTempFile(tempPath);
     }
@@ -596,9 +738,9 @@ export const PhotoUploadService = {
     existingRemoteFileId: string,
     deviceId: string,
     photosBucket: string,
-    options: UploadOptions = {},
+    options: ReplaceOptions = {},
   ): Promise<PhotoUploadResult> {
-    const { onProgress, signal, onEvent } = options;
+    const { onProgress, signal, onEvent, existingPairedVideoRemoteFileId } = options;
     const livePhoto = Platform.OS === 'ios' && isLivePhotoAsset(asset);
 
     if (livePhoto) {
@@ -633,7 +775,13 @@ export const PhotoUploadService = {
             bridgePass,
           };
 
-          const photoUuid = await replaceRemoteFile({
+          const {
+            photoUuid,
+            contentFileId,
+            bucketId,
+            thumbnail,
+            folderUuid: createdFolderUuid,
+          } = await replaceRemoteFile({
             localFilePath: photoLocalPath,
             thumbnailSource: asset.uri,
             existingRemoteFileId,
@@ -649,10 +797,11 @@ export const PhotoUploadService = {
             signal,
           });
 
-          const pairedVideoUuid = await uploadPairedVideo({
+          const pairedVideoUuid = await replacePairedVideo({
             videoLocalPath,
             videoFileName: components.video.fileName,
             photoPlainName: plainName,
+            existingPairedVideoRemoteFileId,
             folderUuid,
             creationIso,
             modificationIso,
@@ -660,7 +809,14 @@ export const PhotoUploadService = {
             signal,
           });
 
-          return { photoUuid, pairedVideoUuid: pairedVideoUuid ?? undefined };
+          return {
+            photoUuid,
+            pairedVideoUuid: pairedVideoUuid ?? undefined,
+            thumbnail: thumbnail ?? undefined,
+            contentFileId,
+            bucketId,
+            folderUuid: createdFolderUuid,
+          };
         } finally {
           await cleanupTempFile(photoLocalPath);
           await cleanupTempFile(videoLocalPath);
@@ -682,7 +838,13 @@ export const PhotoUploadService = {
     const credentials: UploadCredentials = { bucketId: photosBucket, encryptionKey, bridgeUser, bridgePass };
 
     try {
-      const photoUuid = await replaceRemoteFile({
+      const {
+        photoUuid,
+        contentFileId,
+        bucketId,
+        thumbnail,
+        folderUuid: createdFolderUuid,
+      } = await replaceRemoteFile({
         localFilePath,
         thumbnailSource: thumbnailUri ?? localFilePath,
         existingRemoteFileId,
@@ -710,7 +872,14 @@ export const PhotoUploadService = {
         onEvent,
       });
 
-      return { photoUuid, ...(burst ? { burst } : {}) };
+      return {
+        photoUuid,
+        ...(burst ? { burst } : {}),
+        thumbnail: thumbnail ?? undefined,
+        contentFileId,
+        bucketId,
+        folderUuid: createdFolderUuid,
+      };
     } finally {
       await cleanupTempFile(tempPath);
     }

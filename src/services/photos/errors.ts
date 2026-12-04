@@ -9,9 +9,22 @@ export class FileAlreadyExistsError extends Error {
   constructor(
     fileName: string,
     public readonly existingUuid: string,
+    public readonly folderUuid?: string,
   ) {
     super(`File already exists in Drive: ${fileName}`);
     this.name = 'FileAlreadyExistsError';
+  }
+}
+
+/** A failed upload to the bucket, with the HTTP status of the original error when it had one. */
+export class BucketUploadError extends Error {
+  constructor(
+    fileName: string,
+    reason: string,
+    public readonly status?: number,
+  ) {
+    super(`Bucket upload failed for ${fileName}: ${reason}`);
+    this.name = 'BucketUploadError';
   }
 }
 
@@ -19,5 +32,19 @@ export class PhotoDeviceNameConflictError extends Error {
   constructor(deviceName: string) {
     super(`A photos device folder with name "${deviceName}" already exists`);
     this.name = 'PhotoDeviceNameConflictError';
+  }
+}
+
+export class PhotosDatabaseClosedError extends Error {
+  constructor() {
+    super('The photos database is closed');
+    this.name = 'PhotosDatabaseClosedError';
+  }
+}
+
+export class ThumbnailRequestCancelledError extends Error {
+  constructor() {
+    super('Thumbnail request cancelled before it started');
+    this.name = 'ThumbnailRequestCancelledError';
   }
 }
