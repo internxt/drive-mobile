@@ -199,7 +199,7 @@ const LocalPhotoCell = memo(
     }
 
     const containerStyle = [styles.container, { backgroundColor: getColor('bg-gray-1') }];
-    const isCloudDeleted = item.backupState === 'cloud-deleted';
+    const isCloudDeleted = item.backupState === 'cloud-deleted' && !isUploading;
 
     return (
       <TouchableOpacity activeOpacity={0.85} style={containerStyle} onPress={handlePress} onLongPress={handleLongPress}>
