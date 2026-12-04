@@ -343,5 +343,83 @@ describe('useCloudAssets', () => {
 
       expect(mockPhotosLocalDB.getAllCloudAssets).toHaveBeenCalledTimes(2);
     });
+
+    test('when manual requests arrive during a read, then they finish together after the immediate follow up read', async () => {
+      mockReloadDuration(FAST_RELOAD_MS);
+      const { result } = renderHook(() => useCloudAssets());
+      await advanceTime(1);
+
+      const onComplete = jest.fn();
+      const firstReload = result.current.reloadCloud().then(onComplete);
+      const secondReload = result.current.reloadCloud().then(onComplete);
+      // The initial automatic request fires during the active read as well.
+      await advanceTime(DEBOUNCE_MS - 1);
+      expect(mockPhotosLocalDB.getAllCloudAssets).toHaveBeenCalledTimes(1);
+      expect(onComplete).not.toHaveBeenCalled();
+
+      await advanceTime(FAST_RELOAD_MS - DEBOUNCE_MS);
+      expect(mockPhotosLocalDB.getAllCloudAssets).toHaveBeenCalledTimes(2);
+      expect(onComplete).not.toHaveBeenCalled();
+
+      await advanceTime(FAST_RELOAD_MS);
+      await Promise.all([firstReload, secondReload]);
+      expect(onComplete).toHaveBeenCalledTimes(2);
+      expect(mockPhotosLocalDB.getAllCloudAssets).toHaveBeenCalledTimes(2);
+    });
+
+    test('when a manual request interrupts the cooldown, then it finishes after the read already queued', async () => {
+      mockReloadDuration(FAST_RELOAD_MS);
+      const { result } = renderHook(() => useCloudAssets());
+      await advanceTime(FAST_RELOAD_MS + 1);
+      expect(mockPhotosLocalDB.getAllCloudAssets).toHaveBeenCalledTimes(1);
+
+      const onComplete = jest.fn();
+      const reload = result.current.reloadCloud().then(onComplete);
+      await advanceTime(1);
+      expect(mockPhotosLocalDB.getAllCloudAssets).toHaveBeenCalledTimes(2);
+      expect(onComplete).not.toHaveBeenCalled();
+
+      await advanceTime(FAST_RELOAD_MS);
+      await reload;
+      expect(onComplete).toHaveBeenCalledTimes(1);
+      expect(mockPhotosLocalDB.getAllCloudAssets).toHaveBeenCalledTimes(2);
+    });
+
+    test('when the device filter changes during a read, then the next read uses the latest filter without waiting', async () => {
+      mockReloadDuration(FAST_RELOAD_MS);
+      const { rerender } = renderHook(({ deviceFilterId }) => useCloudAssets(deviceFilterId), {
+        initialProps: { deviceFilterId: 'device-1' },
+      });
+      await advanceTime(DEBOUNCE_MS);
+      rerender({ deviceFilterId: 'device-2' });
+      rerender({ deviceFilterId: 'device-3' });
+      expect(mockPhotosLocalDB.getAllCloudAssets.mock.calls).toEqual([['device-1']]);
+
+      await advanceTime(FAST_RELOAD_MS - DEBOUNCE_MS);
+      expect(mockPhotosLocalDB.getAllCloudAssets.mock.calls).toEqual([['device-1'], ['device-3']]);
+    });
+
+    test('when one query fails, then the next reload waits for the other query to finish', async () => {
+      const { result } = renderHook(() => useCloudAssets());
+      await advanceTime(QUIET_PERIOD_MS);
+
+      const readError = new Error('Cloud read failed');
+      mockPhotosLocalDB.getAllCloudAssets.mockRejectedValueOnce(readError);
+      mockPhotosLocalDB.getSyncedRemoteFileIds.mockImplementationOnce(
+        () => new Promise((resolve) => setTimeout(() => resolve(new Set()), FAST_RELOAD_MS)),
+      );
+      const onError = jest.fn();
+      const failedReload = result.current.reloadCloud().catch(onError);
+      const nextReload = result.current.reloadCloud();
+
+      await advanceTime(FAST_RELOAD_MS - 1);
+      expect(onError).not.toHaveBeenCalled();
+      expect(mockPhotosLocalDB.getAllCloudAssets).toHaveBeenCalledTimes(3);
+
+      await advanceTime(1);
+      await Promise.all([failedReload, nextReload]);
+      expect(onError).toHaveBeenCalledWith(readError);
+      expect(mockPhotosLocalDB.getAllCloudAssets).toHaveBeenCalledTimes(4);
+    });
   });
 });
