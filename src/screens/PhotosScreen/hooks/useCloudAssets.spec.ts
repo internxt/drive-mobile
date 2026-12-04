@@ -343,5 +343,58 @@ describe('useCloudAssets', () => {
 
       expect(mockPhotosLocalDB.getAllCloudAssets).toHaveBeenCalledTimes(2);
     });
+
+    test('when a direct reload arrives during a running read, then the next read starts right after it without the cooldown', async () => {
+      mockReloadDuration(FAST_RELOAD_MS);
+      const { result } = renderHook(() => useCloudAssets());
+      await advanceTime(1);
+      expect(mockPhotosLocalDB.getAllCloudAssets).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        result.current.reloadCloud();
+      });
+      await advanceTime(FAST_RELOAD_MS);
+
+      expect(mockPhotosLocalDB.getAllCloudAssets).toHaveBeenCalledTimes(2);
+    });
+
+    test('when a direct reload is requested during a running read, then its promise resolves only after the following read finishes', async () => {
+      mockReloadDuration(FAST_RELOAD_MS);
+      const { result } = renderHook(() => useCloudAssets());
+      await advanceTime(1);
+      let isReloadServed = false;
+
+      act(() => {
+        result.current.reloadCloud().then(() => {
+          isReloadServed = true;
+        });
+      });
+      await advanceTime(FAST_RELOAD_MS);
+      expect(mockPhotosLocalDB.getAllCloudAssets).toHaveBeenCalledTimes(2);
+      expect(isReloadServed).toBe(false);
+
+      await advanceTime(FAST_RELOAD_MS);
+      expect(isReloadServed).toBe(true);
+    });
+
+    test('when a direct reload ends a cooldown early, then its promise resolves after that read finishes', async () => {
+      mockReloadDuration(FAST_RELOAD_MS);
+      const { result } = renderHook(() => useCloudAssets());
+      await advanceTime(FAST_RELOAD_MS + 1);
+      expect(mockPhotosLocalDB.getAllCloudAssets).toHaveBeenCalledTimes(1);
+      let isReloadServed = false;
+
+      act(() => {
+        result.current.reloadCloud().then(() => {
+          isReloadServed = true;
+        });
+      });
+      await advanceTime(1);
+      expect(mockPhotosLocalDB.getAllCloudAssets).toHaveBeenCalledTimes(2);
+      expect(isReloadServed).toBe(false);
+
+      await advanceTime(FAST_RELOAD_MS);
+      expect(isReloadServed).toBe(true);
+    });
   });
 });

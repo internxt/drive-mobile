@@ -23,6 +23,8 @@ export const useCloudAssets = (deviceFilterId?: string | null): CloudAssetsResul
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isReloadRunningRef = useRef(false);
   const hasPendingReloadRef = useRef(false);
+  const isDirectReloadPendingRef = useRef(false);
+  const pendingReloadWaitersRef = useRef<(() => void)[]>([]);
   const isMountedRef = useRef(true);
   const cooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastReloadFinishedAtRef = useRef<number | null>(null);
@@ -75,7 +77,8 @@ export const useCloudAssets = (deviceFilterId?: string | null): CloudAssetsResul
         let isFirstRun = true;
         do {
           const lastReloadFinishedAt = lastReloadFinishedAtRef.current;
-          if (lastReloadFinishedAt !== null && !(isFirstRun && isCooldownSkipped)) {
+          const isCooldownSkippedForThisRead = (isFirstRun && isCooldownSkipped) || isDirectReloadPendingRef.current;
+          if (lastReloadFinishedAt !== null && !isCooldownSkippedForThisRead) {
             const cooldownMs = Math.max(
               MIN_RELOAD_COOLDOWN_MS,
               lastReloadDurationMsRef.current * RELOAD_COOLDOWN_FACTOR,
@@ -90,10 +93,17 @@ export const useCloudAssets = (deviceFilterId?: string | null): CloudAssetsResul
             return;
           }
           hasPendingReloadRef.current = false;
-          const reloadStartedAt = Date.now();
-          await readCloudFromDBRef.current();
-          lastReloadFinishedAtRef.current = Date.now();
-          lastReloadDurationMsRef.current = lastReloadFinishedAtRef.current - reloadStartedAt;
+          isDirectReloadPendingRef.current = false;
+          const servedWaiters = pendingReloadWaitersRef.current;
+          pendingReloadWaitersRef.current = [];
+          try {
+            const reloadStartedAt = Date.now();
+            await readCloudFromDBRef.current();
+            lastReloadFinishedAtRef.current = Date.now();
+            lastReloadDurationMsRef.current = lastReloadFinishedAtRef.current - reloadStartedAt;
+          } finally {
+            servedWaiters.forEach((resolveWaiter) => resolveWaiter());
+          }
         } while (hasPendingReloadRef.current && isMountedRef.current);
       } finally {
         isReloadRunningRef.current = false;
@@ -104,13 +114,18 @@ export const useCloudAssets = (deviceFilterId?: string | null): CloudAssetsResul
 
   const reloadCloudFromDB = useCallback(() => runReload(false), [runReload]);
 
-  const reloadCloudNow = useCallback(async () => {
+  const reloadCloudNow = useCallback(() => {
+    const reloadServed = new Promise<void>((resolve) => {
+      pendingReloadWaitersRef.current.push(resolve);
+    });
+    hasPendingReloadRef.current = true;
+    isDirectReloadPendingRef.current = true;
     if (finishCooldownRef.current) {
-      hasPendingReloadRef.current = true;
       finishCooldownRef.current();
-      return;
+    } else {
+      runReload(true);
     }
-    await runReload(true);
+    return reloadServed;
   }, [runReload]);
 
   useEffect(() => {
@@ -118,6 +133,8 @@ export const useCloudAssets = (deviceFilterId?: string | null): CloudAssetsResul
     return () => {
       isMountedRef.current = false;
       finishCooldownRef.current?.();
+      pendingReloadWaitersRef.current.forEach((resolveWaiter) => resolveWaiter());
+      pendingReloadWaitersRef.current = [];
     };
   }, []);
 
