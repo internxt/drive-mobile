@@ -35,6 +35,13 @@ export class PhotoDeviceNameConflictError extends Error {
   }
 }
 
+export class PhotoDeviceListTimeoutError extends Error {
+  constructor() {
+    super('The photos device list did not arrive in time');
+    this.name = 'PhotoDeviceListTimeoutError';
+  }
+}
+
 export class PhotosDatabaseClosedError extends Error {
   constructor() {
     super('The photos database is closed');

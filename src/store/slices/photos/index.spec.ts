@@ -104,7 +104,7 @@ jest.mock('src/services/photos/PhotoDeduplicator', () => ({
 
 jest.mock('src/services/photos/PhotoCloudBrowser', () => ({
   photoCloudBrowser: {
-    listDeviceFolders: jest.fn().mockResolvedValue([]),
+    listDeviceFolders: jest.fn().mockResolvedValue({ devices: [], isFromNetwork: true }),
     syncAllHistory: jest.fn().mockResolvedValue(undefined),
     syncDeltaChanges: jest.fn().mockResolvedValue(undefined),
     cleanupOrphanedAssetSync: jest.fn().mockResolvedValue(0),
@@ -242,7 +242,7 @@ describe('photos slice', () => {
     mockPhotoSyncManifestService.maybeUploadManifest.mockResolvedValue(undefined);
     mockPhotoSyncManifestService.restoreManifest.mockResolvedValue(null);
     mockPhotosLocalDB.seedDayFoldersFromCloudAssets.mockResolvedValue(0);
-    mockCloudBrowser.listDeviceFolders.mockResolvedValue([]);
+    mockCloudBrowser.listDeviceFolders.mockResolvedValue({ devices: [], isFromNetwork: true });
     mockCloudBrowser.syncAllHistory.mockResolvedValue(undefined);
     mockCloudBrowser.syncDeltaChanges.mockResolvedValue(undefined);
     mockCloudBrowser.cleanupOrphanedAssetSync.mockResolvedValue(0);
@@ -746,7 +746,7 @@ describe('photos slice', () => {
       expect(order).toEqual(['fullSync', 'delta']);
     });
 
-    test('when the full sync fails, then the delta check is not run on top of an unfinished sync', async () => {
+    test('when the full sync fails, then the delta check still runs', async () => {
       mockCloudBrowser.syncAllHistory.mockRejectedValueOnce(new Error('cloud sync failed'));
 
       const store = makeStore();
@@ -754,7 +754,7 @@ describe('photos slice', () => {
 
       await store.dispatch(runFullCloudHistorySyncThunk());
 
-      expect(mockCloudBrowser.syncDeltaChanges).not.toHaveBeenCalled();
+      expect(mockCloudBrowser.syncDeltaChanges).toHaveBeenCalledTimes(1);
     });
 
     test('when triggered as a force refresh, then the cache is bypassed', async () => {

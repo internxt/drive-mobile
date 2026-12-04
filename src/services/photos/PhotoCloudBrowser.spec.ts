@@ -19,6 +19,7 @@ jest.mock('src/services/drive/folder/driveFolder.service', () => ({
 jest.mock('./photosDeviceService', () => ({
   photosDeviceService: {
     listDevices: jest.fn(),
+    listDevicesWithFallback: jest.fn(),
   },
 }));
 
@@ -126,6 +127,13 @@ afterEach(async () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockDeviceService.listDevicesWithFallback.mockReset();
+  mockDeviceService.listDevicesWithFallback.mockImplementation(async () => ({
+    devices: (await mockDeviceService.listDevices())
+      .filter((device) => device.status === 'EXISTS')
+      .map((device) => ({ uuid: device.uuid })),
+    isFromNetwork: true,
+  }));
   mockPhotosLocalDB.upsertCloudAsset.mockResolvedValue(undefined);
   mockPhotosLocalDB.upsertCloudAssets.mockResolvedValue(undefined);
   mockPhotosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth.mockResolvedValue(new Set());
@@ -157,9 +165,9 @@ describe('PhotoCloudBrowser.listDeviceFolders', () => {
   test('when the device service returns no devices, then an empty list is returned without calling the drive API', async () => {
     mockDeviceService.listDevices.mockResolvedValueOnce([]);
 
-    const result = await photoCloudBrowser.listDeviceFolders();
+    const result = await photoCloudBrowser.listDeviceFolders(undefined);
 
-    expect(result).toEqual([]);
+    expect(result.devices).toEqual([]);
     expect(mockFolderService.getFolderFolders).not.toHaveBeenCalled();
   });
 
@@ -169,9 +177,9 @@ describe('PhotoCloudBrowser.listDeviceFolders', () => {
       makeDevice('d2-uuid', 'Internxt iPad'),
     ]);
 
-    const result = await photoCloudBrowser.listDeviceFolders();
+    const result = await photoCloudBrowser.listDeviceFolders(undefined);
 
-    expect(result).toEqual([{ uuid: 'd1-uuid' }, { uuid: 'd2-uuid' }]);
+    expect(result.devices).toEqual([{ uuid: 'd1-uuid' }, { uuid: 'd2-uuid' }]);
   });
 
   test('when the device service returns a deleted device, then it is excluded from the list', async () => {
@@ -180,10 +188,10 @@ describe('PhotoCloudBrowser.listDeviceFolders', () => {
       makeDevice('d2-uuid', 'Old Phone', 'DELETED'),
     ]);
 
-    const result = await photoCloudBrowser.listDeviceFolders();
+    const result = await photoCloudBrowser.listDeviceFolders(undefined);
 
-    expect(result).toHaveLength(1);
-    expect(result[0].uuid).toBe('d1-uuid');
+    expect(result.devices).toHaveLength(1);
+    expect(result.devices[0].uuid).toBe('d1-uuid');
   });
 });
 
@@ -1437,6 +1445,31 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
     expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledTimes(2);
+    expect(mockPhotosLocalDB.resetSyncedToPending).not.toHaveBeenCalled();
+  });
+
+  test('when the device list comes from the cache, then months are read but no device purge, reset to pending or month reconciliation happens', async () => {
+    mockDeviceService.listDevicesWithFallback.mockResolvedValueOnce({
+      devices: [{ uuid: 'other-uuid' }],
+      isFromNetwork: false,
+    });
+    mockPhotosLocalDB.getDistinctCloudAssetDeviceIds.mockResolvedValue(['current-uuid', 'other-uuid']);
+    mockFolderService.getFolderFolders.mockResolvedValue({ folders: [] } as never);
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: 'current-uuid' });
+
+    expect(mockFolderService.getFolderFolders).toHaveBeenCalledWith('other-uuid', 0, 50);
+    expect(mockPhotosLocalDB.deleteDeviceData).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.resetSyncedToPending).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.getCloudAssetMonthsByDevice).not.toHaveBeenCalled();
+  });
+
+  test('when the device list is empty and comes from the cache, then the sync ends without resetting anything', async () => {
+    mockDeviceService.listDevicesWithFallback.mockResolvedValueOnce({ devices: [], isFromNetwork: false });
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: 'current-uuid' });
+
+    expect(mockFolderService.getFolderFolders).not.toHaveBeenCalled();
     expect(mockPhotosLocalDB.resetSyncedToPending).not.toHaveBeenCalled();
   });
 });

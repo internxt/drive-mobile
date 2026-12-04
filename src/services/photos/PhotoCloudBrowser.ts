@@ -28,7 +28,7 @@ import {
   getPhotoPlainNameFromPairedVideo,
   isPairedVideoPlainName,
 } from './livePhoto.constants';
-import { photosDeviceService } from './photosDeviceService';
+import { DeviceListResult, photosDeviceService } from './photosDeviceService';
 
 const HOUR_MS = 60 * 60 * 1000;
 const CACHE_TTL_MS = 24 * HOUR_MS;
@@ -378,9 +378,8 @@ class PhotoCloudBrowserService {
     });
   }
 
-  async listDeviceFolders(): Promise<{ uuid: string }[]> {
-    const devices = await photosDeviceService.listDevices();
-    return devices.filter((device) => device.status === 'EXISTS').map((device) => ({ uuid: device.uuid }));
+  async listDeviceFolders(currentDeviceId: string | undefined): Promise<DeviceListResult> {
+    return photosDeviceService.listDevicesWithFallback(currentDeviceId ?? null);
   }
 
   /**
@@ -721,10 +720,13 @@ class PhotoCloudBrowserService {
       `[CloudBrowser] syncAllHistory — currentDeviceId=${currentDeviceId ?? 'none'}, force=${force ?? false}`,
     );
     const cycleStartedAt = truncateToSecond(Date.now());
-    const devices = await this.listDeviceFolders();
+    const { devices, isFromNetwork } = await this.listDeviceFolders(currentDeviceId);
+    if (!isFromNetwork) {
+      logger.info('[CloudBrowser] Device list came from the cache — skipping device and month deletions this cycle');
+    }
     if (devices.length === 0) {
       logger.info('[CloudBrowser] No device folders found — skipping sync');
-      if (currentDeviceId) {
+      if (currentDeviceId && isFromNetwork) {
         // Own device folder gone from cloud — every remote reference is stale. Reset synced
         // assets to pending (not cloud_deleted) so the next upload cycle restores the backup.
         await this.purgeDeletedDevices(devices, onMonthFetched);
@@ -733,7 +735,8 @@ class PhotoCloudBrowserService {
       return;
     }
 
-    const currentDeviceMissing = !!currentDeviceId && !devices.some((device) => device.uuid === currentDeviceId);
+    const currentDeviceMissing =
+      isFromNetwork && !!currentDeviceId && !devices.some((device) => device.uuid === currentDeviceId);
     if (currentDeviceMissing) {
       logger.info(
         `[CloudBrowser] Current device "${currentDeviceId}" not found among Drive's device folders — resetting synced assets to pending`,
@@ -742,7 +745,9 @@ class PhotoCloudBrowserService {
     }
     logger.info(`[CloudBrowser] Syncing ${devices.length} device(s): ${devices.map((d) => d.uuid).join(', ')}`);
 
-    await this.purgeDeletedDevices(devices, onMonthFetched);
+    if (isFromNetwork) {
+      await this.purgeDeletedDevices(devices, onMonthFetched);
+    }
 
     const months = await this.discoverAvailableMonths(devices);
 
@@ -816,6 +821,10 @@ class PhotoCloudBrowserService {
       return;
     }
 
+    if (!isFromNetwork) {
+      return;
+    }
+
     await this.reconcileDeletedMonths({ devices, discoveredMonths: months, currentDeviceId, cycleStartedAt });
   }
 
@@ -835,7 +844,7 @@ class PhotoCloudBrowserService {
     onMonthFetched?: () => void;
     skipMonthsCheckedSince?: number;
   }): Promise<void> {
-    const devices = await this.listDeviceFolders();
+    const { devices } = await this.listDeviceFolders(options.currentDeviceId);
     const knownMonths = await this.listKnownMonths(devices);
     const monthsToCheck = selectMonthsToCheck(knownMonths, new Date(), options.skipMonthsCheckedSince).sort(
       byOwnDeviceThenNewest(options.currentDeviceId),
