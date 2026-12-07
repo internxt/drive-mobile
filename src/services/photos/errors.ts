@@ -41,3 +41,10 @@ export class PhotosDatabaseClosedError extends Error {
     this.name = 'PhotosDatabaseClosedError';
   }
 }
+
+export class ThumbnailRequestCancelledError extends Error {
+  constructor() {
+    super('Thumbnail request cancelled before it started');
+    this.name = 'ThumbnailRequestCancelledError';
+  }
+}
