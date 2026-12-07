@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
+import { useLanguage } from 'src/hooks/useLanguage';
 import { useAppSelector } from 'src/store/hooks';
 import { TimelineDateGroup } from '../components/PhotosTimeline';
 import { PhotoDateGroup } from '../types';
@@ -38,6 +39,7 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
     reload: reloadLocal,
   } = useLocalAssets();
   const { cloudItems, reloadCloud } = useCloudAssets(deviceFilterId);
+  const language = useLanguage();
   const currentDeviceId = useAppSelector((state) => state.photos.deviceId);
   const showLocalAssets = deviceFilterId == null || deviceFilterId === currentDeviceId;
 
@@ -74,7 +76,7 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
             localGroupsCacheRef.current,
           )
         : [],
-    [showLocalAssets, assets, syncedIds, burstRepresentativeIdSet, incompleteBurstIdSet, cloudDeletedIds],
+    [showLocalAssets, assets, syncedIds, burstRepresentativeIdSet, incompleteBurstIdSet, cloudDeletedIds, language],
   );
 
   const readyToMergeCloud = !showLocalAssets || hasLoadedLocalAssetsOnce;
@@ -106,7 +108,7 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
     }
     previousMergedGroupsRef.current = nextGroups;
     return nextGroups;
-  }, [localGroups, cloudByDay]);
+  }, [localGroups, cloudByDay, language]);
 
   const timelineDateGroups = useMemo(() => mergedGroups.map((group) => ({ group })), [mergedGroups]);
 
