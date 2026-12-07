@@ -1,3 +1,4 @@
+import strings from 'assets/lang/strings';
 import { formatBytes, formatDate, formatDimensions, formatExtension, formatHeaderDate, formatHeaderTime } from './formatters';
 
 describe('formatBytes', () => {
@@ -46,18 +47,65 @@ describe('formatExtension', () => {
   });
 });
 
+const FIXED_HEADER_TIMESTAMP_MS = new Date(2026, 11, 19, 8, 5).getTime();
+const HEADER_DATE_OPTIONS: Intl.DateTimeFormatOptions = {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+};
+const HEADER_TIME_OPTIONS: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hour12: false };
+
 describe('formatHeaderDate', () => {
+  afterEach(() => {
+    strings.setLanguage('en');
+  });
+
   test('when given a timestamp, then it returns a short weekday, day, month and year string', () => {
     const result = formatHeaderDate(new Date('2023-01-02T22:56:00Z').getTime());
     expect(typeof result).toBe('string');
     expect(result.length).toBeGreaterThan(0);
   });
+
+  test('when the app is in Spanish, then the header date uses Spanish day and month names', () => {
+    strings.setLanguage('es');
+    const date = new Date(FIXED_HEADER_TIMESTAMP_MS);
+
+    const result = formatHeaderDate(FIXED_HEADER_TIMESTAMP_MS);
+
+    expect(result).toBe(date.toLocaleDateString('es', HEADER_DATE_OPTIONS));
+    expect(result).not.toBe(date.toLocaleDateString('en', HEADER_DATE_OPTIONS));
+  });
+
+  test('when the app is in English, then the header date uses English day and month names', () => {
+    strings.setLanguage('en');
+    const date = new Date(FIXED_HEADER_TIMESTAMP_MS);
+
+    const result = formatHeaderDate(FIXED_HEADER_TIMESTAMP_MS);
+
+    expect(result).toBe(date.toLocaleDateString('en', HEADER_DATE_OPTIONS));
+    expect(result).not.toBe(date.toLocaleDateString('es', HEADER_DATE_OPTIONS));
+  });
 });
 
 describe('formatHeaderTime', () => {
+  afterEach(() => {
+    strings.setLanguage('en');
+  });
+
   test('when given a timestamp, then it returns hours and minutes in 24-hour format', () => {
     const result = formatHeaderTime(new Date('2023-01-02T22:56:00').getTime());
     expect(typeof result).toBe('string');
     expect(result).toMatch(/^\d{2}:\d{2}$/);
+  });
+
+  test('when the app language changes, then the header time follows the new language', () => {
+    const date = new Date(FIXED_HEADER_TIMESTAMP_MS);
+
+    strings.setLanguage('en');
+    expect(formatHeaderTime(FIXED_HEADER_TIMESTAMP_MS)).toBe(date.toLocaleTimeString('en', HEADER_TIME_OPTIONS));
+
+    strings.setLanguage('es');
+    expect(formatHeaderTime(FIXED_HEADER_TIMESTAMP_MS)).toBe(date.toLocaleTimeString('es', HEADER_TIME_OPTIONS));
   });
 });
