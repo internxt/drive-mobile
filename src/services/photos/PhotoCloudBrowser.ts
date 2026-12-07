@@ -383,8 +383,10 @@ class PhotoCloudBrowserService {
     }
 
     const existing = await this.localDB.getCloudAssetById(assetEntry.remoteFileId);
+    const wasAlreadyInCloudIndex = !!existing;
 
     if (!assetEntry.thumbnailBucketId && existing?.thumbnailBucketId) {
+      this.notifyCloudIndexUpdated();
       logger.info(
         `[CloudBrowser] recordSyncedAsset skipped — remoteFileId=${assetEntry.remoteFileId} already complete in cloud index`,
       );
@@ -397,6 +399,9 @@ class PhotoCloudBrowserService {
       await this.evictStaleThumbnailCacheFiles([entry]);
     }
     await this.localDB.upsertCloudAsset(entry);
+    if (wasAlreadyInCloudIndex) {
+      this.notifyCloudIndexUpdated();
+    }
 
     const hasFullContentRefs = !!(assetEntry.contentFileId && assetEntry.bucket);
     if (assetEntry.thumbnailBucketId && hasFullContentRefs) {
