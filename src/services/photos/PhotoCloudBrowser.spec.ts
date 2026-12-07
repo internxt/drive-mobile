@@ -1054,6 +1054,51 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
     expect(mockPhotosLocalDB.deleteCloudAsset).toHaveBeenCalledWith('deleted-file-uuid');
   });
 
+  test('when removing the photos deleted in the cloud fails during a full month read, then the month is not recorded as read', async () => {
+    mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
+    mockPhotosLocalDB.getMonthLastFullSyncAt.mockResolvedValue(null);
+    mockPhotosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth.mockResolvedValue(new Set(['missing-file-uuid']));
+    mockPhotosLocalDB.markCloudDeleted.mockRejectedValueOnce(new Error('database failure'));
+    setupMonthFetch(makeFile('file-uuid', 'photo.jpg'));
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined }).catch(() => undefined);
+
+    expect(mockPhotosLocalDB.markCloudDeleted).toHaveBeenCalled();
+    expect(mockPhotosLocalDB.markMonthFullySynced).not.toHaveBeenCalled();
+  });
+
+  test('when a full month read finishes, then deleted photos are cleaned up before the month is recorded as read', async () => {
+    mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
+    mockPhotosLocalDB.getMonthLastFullSyncAt.mockResolvedValue(null);
+    mockPhotosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth.mockResolvedValue(new Set(['missing-file-uuid']));
+    setupMonthFetch(makeFile('file-uuid', 'photo.jpg'));
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
+
+    const cleanupOrder = mockPhotosLocalDB.markCloudDeleted.mock.invocationCallOrder[0];
+    const recordedOrder = mockPhotosLocalDB.markMonthFullySynced.mock.invocationCallOrder[0];
+    expect(cleanupOrder).toBeLessThan(recordedOrder);
+  });
+
+  test('when a full month read finds a photo outside the month\'s day folders, then the month is neither cleaned up nor recorded as read', async () => {
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
+    mockPhotosLocalDB.getMonthLastFullSyncAt.mockResolvedValue(null);
+    mockPhotosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth.mockResolvedValue(new Set(['stray-file-uuid']));
+    setupMonthFetch(
+      makeFile('file-uuid', 'photo.jpg'),
+      makeFile('stray-file-uuid', 'stray.jpg', undefined, { folderUuid: 'other-folder-uuid' }),
+    );
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
+
+    expect(upsertedEntry('file-uuid')).toBeDefined();
+    expect(mockPhotosLocalDB.markCloudDeleted).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.markMonthFullySynced).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
   test('when a sync cycle starts with milliseconds on the clock, then known ids are read with the cycle start truncated to the second and the missing one is marked as deleted from the cloud', async () => {
     const dateNowSpy = jest.spyOn(Date, 'now').mockReturnValue(CLOCK_WITH_MILLISECONDS_MS);
     mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
@@ -2279,10 +2324,10 @@ describe('PhotoCloudBrowser full sync freshness', () => {
     expect(mockPhotosLocalDB.upsertCloudAssets).not.toHaveBeenCalled();
   });
 
-  test('when a month has gone a month without the delta reaching it, then the full sync reads it again', async () => {
-    const thirtyOneDaysAgo = Date.now() - 31 * 24 * 60 * 60 * 1000;
+  test('when a month has gone a week without the delta reaching it, then the full sync reads it again', async () => {
+    const eightDaysAgo = Date.now() - 8 * 24 * 60 * 60 * 1000;
     mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
-    mockPhotosLocalDB.getMonthSyncEntriesByDevice.mockResolvedValue([june2024(thirtyOneDaysAgo)]);
+    mockPhotosLocalDB.getMonthSyncEntriesByDevice.mockResolvedValue([june2024(eightDaysAgo)]);
     setupMonthFetch(makeFile('file-uuid', 'IMG_0001'));
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });

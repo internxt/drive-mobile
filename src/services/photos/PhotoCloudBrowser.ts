@@ -100,7 +100,8 @@ const OLDER_MONTH_DELTA_TTL_MS = 30 * 60 * 1000;
  * inside the ~180 days a tombstone survives before hard delete, so a deletion can never slip past
  * both paths.
  */
-const DELTA_COVERAGE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const DELTA_COVERAGE_MAX_AGE_DAYS = 7;
+const DELTA_COVERAGE_MAX_AGE_MS = DELTA_COVERAGE_MAX_AGE_DAYS * 24 * HOUR_MS;
 const MAX_LOGGED_FILES = 10;
 const UNCONFIRMED_DISCOVERED_AT = 0;
 
@@ -1193,15 +1194,11 @@ class PhotoCloudBrowserService {
       dayFolders.map((dayFolder) => dayFolder.uuid),
       DELTA_FULL_LISTING_SINCE,
     );
-    const filesByDayFolderUuid = new Map<string, DriveFileData[]>();
-    for (const file of monthFiles) {
-      const filesInDayFolder = filesByDayFolderUuid.get(file.folderUuid);
-      if (filesInDayFolder) {
-        filesInDayFolder.push(file);
-      } else {
-        filesByDayFolderUuid.set(file.folderUuid, [file]);
-      }
-    }
+    const filesByDayFolderUuid = groupByFolderUuid(monthFiles);
+    const dayFolderUuids = new Set(dayFolders.map((dayFolder) => dayFolder.uuid));
+    const unmatchedFilesCount = monthFiles.filter(
+      (file) => !isDeletedStatus(file.status) && !dayFolderUuids.has(file.folderUuid),
+    ).length;
     const now = Date.now();
     let count = 0;
     const foundIds = new Set<string>();
@@ -1245,16 +1242,22 @@ class PhotoCloudBrowserService {
 
     await this.localDB.upsertCloudAssets(monthEntries);
     await this.localDB.upsertDayFolders(dayFolderEntries);
-    await this.localDB.markMonthFullySynced({
-      deviceId,
-      year,
-      month,
-      monthFolderUuid,
-      fullySyncedAt: now,
-      lastServerUpdatedAt: getNewestUpdatedAt(monthFiles),
-    });
 
-    await this.reconcileCloudDeletions({ deviceId, year, month, foundIds, currentDeviceId, cycleStartedAt });
+    if (unmatchedFilesCount > 0) {
+      logger.warn(
+        `[CloudBrowser] Device "${deviceId}" ${year}/${String(month).padStart(2, '0')} — ${unmatchedFilesCount} file(s) outside the month's day folders, skipping cleanup and month completion`,
+      );
+    } else {
+      await this.reconcileCloudDeletions({ deviceId, year, month, foundIds, currentDeviceId, cycleStartedAt });
+      await this.localDB.markMonthFullySynced({
+        deviceId,
+        year,
+        month,
+        monthFolderUuid,
+        fullySyncedAt: now,
+        lastServerUpdatedAt: getNewestUpdatedAt(monthFiles),
+      });
+    }
 
     if (count > 0) {
       logger.info(
