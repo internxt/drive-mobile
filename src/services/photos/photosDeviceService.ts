@@ -36,6 +36,7 @@ export const toDeviceOptions = (devices: PhotoDevice[]): PhotoDeviceOption[] =>
 class PhotosDeviceService {
   private pendingDeviceListRequest: Promise<PhotoDeviceOption[]> | null = null;
   private lastNetworkResult: { options: PhotoDeviceOption[]; receivedAt: number } | null = null;
+  private deviceListGeneration = 0;
 
   constructor(private readonly sdk: SdkManager) {}
 
@@ -44,6 +45,7 @@ class PhotosDeviceService {
   }
 
   resetDeviceListState(): void {
+    this.deviceListGeneration += 1;
     this.pendingDeviceListRequest = null;
     this.lastNetworkResult = null;
   }
@@ -90,7 +92,11 @@ class PhotosDeviceService {
 
   private requestDeviceOptions(): Promise<PhotoDeviceOption[]> {
     const request = (async () => {
+      const generation = this.deviceListGeneration;
       const options = toDeviceOptions(await this.listDevices());
+      if (generation !== this.deviceListGeneration) {
+        return options;
+      }
       this.lastNetworkResult = { options, receivedAt: Date.now() };
       try {
         await asyncStorageService.saveItem(AsyncStorageKey.PhotosDevicesCache, JSON.stringify(options));
@@ -136,7 +142,9 @@ class PhotosDeviceService {
 
   async createDevice(deviceName: string): Promise<PhotoDevice> {
     try {
-      return await this.sdk.photos.createDevice(deviceName);
+      const createdDevice = await this.sdk.photos.createDevice(deviceName);
+      this.resetDeviceListState();
+      return createdDevice;
     } catch (err) {
       if (err instanceof AxiosResponseError && err.status === HTTP_CONFLICT) {
         throw new PhotoDeviceNameConflictError(deviceName);

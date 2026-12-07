@@ -114,7 +114,7 @@ describe('usePhotoDevices', () => {
     expect(result.current.devices).toEqual([{ uuid: 'd1', name: 'iPhone' }]);
   });
 
-  test('when the device filter is opened while a request is pending, then the shared service request is used instead of a new listing', async () => {
+  test('when the device filter is opened while a request is pending, then the server is asked only once', async () => {
     mockPhotosDeviceService.listDevices.mockReturnValue(new Promise(() => undefined));
 
     const { result } = renderHook(() => usePhotoDevices());
