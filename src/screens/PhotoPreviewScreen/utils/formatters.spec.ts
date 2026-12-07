@@ -91,6 +91,7 @@ describe('formatHeaderDate', () => {
 describe('formatHeaderTime', () => {
   afterEach(() => {
     strings.setLanguage('en');
+    jest.restoreAllMocks();
   });
 
   test('when given a timestamp, then it returns hours and minutes in 24-hour format', () => {
@@ -100,12 +101,14 @@ describe('formatHeaderTime', () => {
   });
 
   test('when the app language changes, then the header time follows the new language', () => {
-    const date = new Date(FIXED_HEADER_TIMESTAMP_MS);
+    const toLocaleTimeStringSpy = jest.spyOn(Date.prototype, 'toLocaleTimeString');
 
     strings.setLanguage('en');
-    expect(formatHeaderTime(FIXED_HEADER_TIMESTAMP_MS)).toBe(date.toLocaleTimeString('en', HEADER_TIME_OPTIONS));
+    formatHeaderTime(FIXED_HEADER_TIMESTAMP_MS);
+    expect(toLocaleTimeStringSpy).toHaveBeenLastCalledWith('en', HEADER_TIME_OPTIONS);
 
     strings.setLanguage('es');
-    expect(formatHeaderTime(FIXED_HEADER_TIMESTAMP_MS)).toBe(date.toLocaleTimeString('es', HEADER_TIME_OPTIONS));
+    formatHeaderTime(FIXED_HEADER_TIMESTAMP_MS);
+    expect(toLocaleTimeStringSpy).toHaveBeenLastCalledWith('es', HEADER_TIME_OPTIONS);
   });
 });
