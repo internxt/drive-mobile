@@ -1,4 +1,5 @@
 import * as MediaLibrary from 'expo-media-library/legacy';
+import strings from 'assets/lang/strings';
 import { shallowEqual } from 'react-redux';
 import { isVideoExtension } from 'src/services/drive/file/utils/exifHelpers';
 import { CloudAssetEntry } from 'src/services/photos/database/photosLocalDB';
@@ -8,6 +9,7 @@ import { PhotosDisabledReason, PhotoSyncStatus } from 'src/store/slices/photos';
 import { GroupSyncStatus } from '../components/GroupHeader/PhotosGroupHeader';
 import { TimelineDateGroup } from '../components/PhotosTimeline';
 import { CloudPhotoItem, PhotoBackupState, PhotoDateGroup, PhotoItem, TimelinePhotoItem } from '../types';
+import { getDateFormatter } from './dateFormatters';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -17,18 +19,27 @@ export const formatVideoDuration = (seconds: number): string => {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 };
 
-export const getDateLabel = (date: Date, now: Date): string => {
-  const todayDateString = now.toDateString();
-  const yesterDateString = new Date(now.getTime() - MS_PER_DAY).toDateString();
+export const getYesterdayDateString = (now: Date): string => new Date(now.getTime() - MS_PER_DAY).toDateString();
 
-  if (date.toDateString() === todayDateString) return 'Today';
-  if (date.toDateString() === yesterDateString) return 'Yesterday';
-
-  if (date.getFullYear() === now.getFullYear()) {
-    return date.toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
+export const getDateLabel = (
+  date: Date,
+  now: Date,
+  todayDateString: string = now.toDateString(),
+  yesterdayDateString: string = getYesterdayDateString(now),
+  dateString: string = date.toDateString(),
+): string => {
+  if (dateString === todayDateString) {
+    return strings.screens.photos.groupHeader.today;
+  }
+  if (dateString === yesterdayDateString) {
+    return strings.screens.photos.groupHeader.yesterday;
   }
 
-  return date.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
+  if (date.getFullYear() === now.getFullYear()) {
+    return getDateFormatter('dayMonth').format(date);
+  }
+
+  return getDateFormatter('dayMonthYear').format(date);
 };
 
 const getBackupState = (
@@ -94,6 +105,8 @@ export const groupAssetsByDate = (
   cache?: LocalGroupsCache,
 ): PhotoDateGroup[] => {
   const now = new Date();
+  const todayDateString = now.toDateString();
+  const yesterdayDateString = getYesterdayDateString(now);
   const groupMap = new Map<string, { label: string; photos: PhotoItem[] }>();
   const nextItemsByAsset = new WeakMap<MediaLibrary.Asset, PhotoItem>();
 
@@ -103,7 +116,7 @@ export const groupAssetsByDate = (
 
     let group = groupMap.get(groupKey);
     if (!group) {
-      group = { label: getDateLabel(date, now), photos: [] };
+      group = { label: getDateLabel(date, now, todayDateString, yesterdayDateString, groupKey), photos: [] };
       groupMap.set(groupKey, group);
     }
 
@@ -296,6 +309,8 @@ export const mergeCloudIntoGroups = (
   }
 
   const now = new Date();
+  const todayDateString = now.toDateString();
+  const yesterdayDateString = getYesterdayDateString(now);
   const nextDays = new Map<string, MergedDay>();
 
   const resolveDay = (
@@ -331,7 +346,7 @@ export const mergeCloudIntoGroups = (
     if (processedKeys.has(key)) {
       continue;
     }
-    const label = getDateLabel(new Date(key), now);
+    const label = getDateLabel(new Date(key), now, todayDateString, yesterdayDateString, key);
     result.push(resolveDay(key, undefined, photos, label, () => sortByRealTimeDesc(photos)));
   }
 
