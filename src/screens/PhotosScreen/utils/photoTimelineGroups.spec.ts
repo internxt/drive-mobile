@@ -7,6 +7,8 @@ import {
   assetToPhotoItem,
   buildFlatTimeline,
   cloudEntryToPhotoItem,
+  createLocalGroupsCache,
+  createMergedDaysCache,
   filterCloudItemsAfterDayOf,
   findGroupForIndex,
   formatVideoDuration,
@@ -14,7 +16,9 @@ import {
   getDateLabel,
   getGroupSyncStatus,
   groupAssetsByDate,
+  groupCloudItemsByDay,
   mergeCloudIntoGroups,
+  reuseUnchangedCloudItems,
   withholdPhotosInsertedAbove,
 } from './photoTimelineGroups';
 
@@ -187,6 +191,36 @@ describe('grouping assets by date', () => {
     const groups = groupAssetsByDate([asset], new Set(), undefined, undefined, new Set(['a1']));
     const photo = groups[0].photos[0] as PhotoItem;
     expect(photo.backupState).toBe('cloud-deleted');
+  });
+
+  test('when the photo list is regrouped without changes, then every photo and every day keeps the same object', () => {
+    const assets = [
+      makeAsset({ id: 'a1', creationTime: new Date('2024-06-15T12:00:00').getTime() }),
+      makeAsset({ id: 'a2', creationTime: new Date('2024-06-14T12:00:00').getTime() }),
+    ];
+    const cache = createLocalGroupsCache();
+    const firstGroups = groupAssetsByDate(assets, new Set(), undefined, undefined, undefined, cache);
+
+    const secondGroups = groupAssetsByDate(assets, new Set(), undefined, undefined, undefined, cache);
+
+    expect(secondGroups[0]).toBe(firstGroups[0]);
+    expect(secondGroups[1]).toBe(firstGroups[1]);
+    expect(secondGroups[0].photos[0]).toBe(firstGroups[0].photos[0]);
+  });
+
+  test('when one photo becomes backed up, then only its day is rebuilt and the other days keep the same object', () => {
+    const assets = [
+      makeAsset({ id: 'a1', creationTime: new Date('2024-06-15T12:00:00').getTime() }),
+      makeAsset({ id: 'a2', creationTime: new Date('2024-06-14T12:00:00').getTime() }),
+    ];
+    const cache = createLocalGroupsCache();
+    const firstGroups = groupAssetsByDate(assets, new Set(), undefined, undefined, undefined, cache);
+
+    const secondGroups = groupAssetsByDate(assets, new Set(['a1']), undefined, undefined, undefined, cache);
+
+    expect(secondGroups[0]).not.toBe(firstGroups[0]);
+    expect((secondGroups[0].photos[0] as PhotoItem).backupState).toBe('backed');
+    expect(secondGroups[1]).toBe(firstGroups[1]);
   });
 });
 
@@ -481,6 +515,54 @@ describe('cloud entry to photo item conversion', () => {
   });
 });
 
+describe('reusing unchanged cloud items', () => {
+  const buildItem = (remoteFileId: string, fileName = 'photo.jpg') =>
+    cloudEntryToPhotoItem(makeCloudEntry({ remoteFileId, fileName }));
+
+  test('when the reloaded cloud list has the same content, then the previous list is returned', () => {
+    const previousItems = [buildItem('cloud-a'), buildItem('cloud-b')];
+
+    const result = reuseUnchangedCloudItems(previousItems, [buildItem('cloud-a'), buildItem('cloud-b')]);
+
+    expect(result).toBe(previousItems);
+  });
+
+  test('when one cloud photo is added, then the photos that did not change keep their objects', () => {
+    const previousItems = [buildItem('cloud-a'), buildItem('cloud-b')];
+
+    const result = reuseUnchangedCloudItems(previousItems, [
+      buildItem('cloud-a'),
+      buildItem('cloud-b'),
+      buildItem('cloud-c'),
+    ]);
+
+    expect(result).not.toBe(previousItems);
+    expect(result).toHaveLength(3);
+    expect(result[0]).toBe(previousItems[0]);
+    expect(result[1]).toBe(previousItems[1]);
+  });
+
+  test('when a cloud photo changes, then only that photo gets a new object', () => {
+    const previousItems = [buildItem('cloud-a'), buildItem('cloud-b')];
+    const changedItem = buildItem('cloud-b', 'renamed.jpg');
+
+    const result = reuseUnchangedCloudItems(previousItems, [buildItem('cloud-a'), changedItem]);
+
+    expect(result[0]).toBe(previousItems[0]);
+    expect(result[1]).toBe(changedItem);
+  });
+
+  test('when a cloud photo is removed, then a new list is returned without it', () => {
+    const previousItems = [buildItem('cloud-a'), buildItem('cloud-b')];
+
+    const result = reuseUnchangedCloudItems(previousItems, [buildItem('cloud-a')]);
+
+    expect(result).not.toBe(previousItems);
+    expect(result).toEqual([previousItems[0]]);
+    expect(result[0]).toBe(previousItems[0]);
+  });
+});
+
 describe('finding the group that owns a given flat index', () => {
   const makeBoundary = (startIndex: number, id: string): GroupBoundary => ({
     startIndex,
@@ -535,7 +617,7 @@ describe('finding the group that owns a given flat index', () => {
 describe('merging cloud items into local groups', () => {
   test('when there are no cloud items, then the local groups are returned unchanged', () => {
     const localGroups = [makeDateGroup()];
-    const result = mergeCloudIntoGroups(localGroups, []);
+    const result = mergeCloudIntoGroups(localGroups, groupCloudItemsByDay([]));
     expect(result).toBe(localGroups);
   });
 
@@ -543,7 +625,7 @@ describe('merging cloud items into local groups', () => {
     const folderDate = new Date('2024-06-15T12:00:00').getTime();
     const localGroups = [makeDateGroup({ id: new Date('2024-06-15T12:00:00').toDateString() })];
     const cloudItem = cloudEntryToPhotoItem(makeCloudEntry({ folderDate }));
-    const result = mergeCloudIntoGroups(localGroups, [cloudItem]);
+    const result = mergeCloudIntoGroups(localGroups, groupCloudItemsByDay([cloudItem]));
     expect(result[0].photos).toHaveLength(2);
   });
 
@@ -551,7 +633,7 @@ describe('merging cloud items into local groups', () => {
     const folderDate = new Date('2024-05-01T12:00:00').getTime();
     const localGroups = [makeDateGroup({ id: new Date('2024-06-15T12:00:00').toDateString() })];
     const cloudItem = cloudEntryToPhotoItem(makeCloudEntry({ folderDate }));
-    const result = mergeCloudIntoGroups(localGroups, [cloudItem]);
+    const result = mergeCloudIntoGroups(localGroups, groupCloudItemsByDay([cloudItem]));
     expect(result).toHaveLength(2);
   });
 
@@ -560,7 +642,7 @@ describe('merging cloud items into local groups', () => {
     const newerAt = new Date('2024-06-15T12:00:00').getTime();
     const localGroups = [makeDateGroup({ id: new Date(olderAt).toDateString() })];
     const cloudItem = cloudEntryToPhotoItem(makeCloudEntry({ folderDate: newerAt }));
-    const result = mergeCloudIntoGroups(localGroups, [cloudItem]);
+    const result = mergeCloudIntoGroups(localGroups, groupCloudItemsByDay([cloudItem]));
     expect(new Date(result[0].id).getTime()).toBeGreaterThan(new Date(result[1].id).getTime());
   });
 
@@ -580,7 +662,7 @@ describe('merging cloud items into local groups', () => {
       }),
     );
 
-    const result = mergeCloudIntoGroups(localGroups, [cloudItem]);
+    const result = mergeCloudIntoGroups(localGroups, groupCloudItemsByDay([cloudItem]));
 
     expect(result[0].photos.map((p) => p.id)).toEqual(['cloud-evening', 'local-morning']);
   });
@@ -599,7 +681,7 @@ describe('merging cloud items into local groups', () => {
       makeCloudEntry({ remoteFileId: 'cloud-legacy', folderDate: day.getTime(), creationTimeApi: null }),
     );
 
-    const result = mergeCloudIntoGroups(localGroups, [cloudItem]);
+    const result = mergeCloudIntoGroups(localGroups, groupCloudItemsByDay([cloudItem]));
 
     expect(result[0].photos.map((p) => p.id)).toEqual(['local-noon', 'cloud-legacy']);
   });
@@ -617,7 +699,7 @@ describe('merging cloud items into local groups', () => {
       ),
     ];
 
-    const result = mergeCloudIntoGroups(localGroups, cloudItems);
+    const result = mergeCloudIntoGroups(localGroups, groupCloudItemsByDay(cloudItems));
 
     expect(result[0].photos.map((p) => p.id)).toEqual(['a-remote', 'b-remote']);
   });
@@ -628,9 +710,47 @@ describe('merging cloud items into local groups', () => {
       makeCloudEntry({ folderDate: new Date('2024-05-01T12:00:00').getTime() }),
     );
 
-    const result = mergeCloudIntoGroups(localGroups, [otherDayCloudItem]);
+    const result = mergeCloudIntoGroups(localGroups, groupCloudItemsByDay([otherDayCloudItem]));
 
     expect(result.find((g) => g.id === localGroups[0].id)).toBe(localGroups[0]);
+  });
+  test('when the cloud photos of one day are unchanged, then that merged day keeps the same object', () => {
+    const firstDayLocal = makeDateGroup({ id: new Date('2024-06-15T12:00:00').toDateString() });
+    const secondDayLocal = makeDateGroup({ id: new Date('2024-06-14T12:00:00').toDateString() });
+    const firstDayDate = new Date('2024-06-15T12:00:00').getTime();
+    const secondDayDate = new Date('2024-06-14T12:00:00').getTime();
+    const buildCloudItems = () => [
+      cloudEntryToPhotoItem(makeCloudEntry({ remoteFileId: 'cloud-a', folderDate: firstDayDate })),
+      cloudEntryToPhotoItem(makeCloudEntry({ remoteFileId: 'cloud-b', folderDate: secondDayDate })),
+    ];
+    const cache = createMergedDaysCache();
+    const previousItems = buildCloudItems();
+    const firstResult = mergeCloudIntoGroups(
+      [firstDayLocal, secondDayLocal],
+      groupCloudItemsByDay(previousItems),
+      cache,
+    );
+
+    const nextItems = [
+      ...buildCloudItems(),
+      cloudEntryToPhotoItem(makeCloudEntry({ remoteFileId: 'cloud-c', folderDate: secondDayDate })),
+    ];
+    const reusedItems = reuseUnchangedCloudItems(previousItems, nextItems);
+    const nextResult = mergeCloudIntoGroups([firstDayLocal, secondDayLocal], groupCloudItemsByDay(reusedItems), cache);
+
+    expect(nextResult[0]).toBe(firstResult[0]);
+    expect(nextResult[1]).not.toBe(firstResult[1]);
+  });
+
+  test('when a day only has cloud photos and they are unchanged, then that merged day keeps the same object', () => {
+    const cloudItem = cloudEntryToPhotoItem(makeCloudEntry({ folderDate: new Date('2024-05-01T12:00:00').getTime() }));
+    const cloudByDay = groupCloudItemsByDay([cloudItem]);
+    const cache = createMergedDaysCache();
+    const firstResult = mergeCloudIntoGroups([], cloudByDay, cache);
+
+    const secondResult = mergeCloudIntoGroups([], cloudByDay, cache);
+
+    expect(secondResult[0]).toBe(firstResult[0]);
   });
 });
 

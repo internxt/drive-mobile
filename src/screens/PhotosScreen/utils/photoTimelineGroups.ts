@@ -1,4 +1,5 @@
 import * as MediaLibrary from 'expo-media-library/legacy';
+import { shallowEqual } from 'react-redux';
 import { isVideoExtension } from 'src/services/drive/file/utils/exifHelpers';
 import { CloudAssetEntry } from 'src/services/photos/database/photosLocalDB';
 import { isLivePhotoAsset } from 'src/services/photos/livePhoto.constants';
@@ -30,6 +31,20 @@ export const getDateLabel = (date: Date, now: Date): string => {
   return date.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
 };
 
+const getBackupState = (
+  asset: MediaLibrary.Asset,
+  syncedIds: Set<string>,
+  cloudDeletedIds?: Set<string>,
+): PhotoBackupState => {
+  if (syncedIds.has(asset.id)) {
+    return 'backed';
+  }
+  if (cloudDeletedIds?.has(asset.id)) {
+    return 'cloud-deleted';
+  }
+  return 'not-backed';
+};
+
 export const assetToPhotoItem = (
   asset: MediaLibrary.Asset,
   syncedIds: Set<string>,
@@ -37,15 +52,6 @@ export const assetToPhotoItem = (
   incompleteBurstIdSet?: Set<string>,
   cloudDeletedIds?: Set<string>,
 ): PhotoItem => {
-  let backupState: PhotoBackupState;
-  if (syncedIds.has(asset.id)) {
-    backupState = 'backed';
-  } else if (cloudDeletedIds?.has(asset.id)) {
-    backupState = 'cloud-deleted';
-  } else {
-    backupState = 'not-backed';
-  }
-
   const isVideo = asset.mediaType === MediaLibrary.MediaType.video;
   return {
     id: asset.id,
@@ -53,7 +59,7 @@ export const assetToPhotoItem = (
     uri: asset.uri,
     createdAt: asset.creationTime,
     modificationTime: asset.modificationTime,
-    backupState,
+    backupState: getBackupState(asset, syncedIds, cloudDeletedIds),
     mediaType: isVideo ? 'video' : 'photo',
     duration: isVideo ? formatVideoDuration(asset.duration) : undefined,
     isLivePhoto: isLivePhotoAsset(asset),
@@ -62,15 +68,34 @@ export const assetToPhotoItem = (
   };
 };
 
+export interface LocalGroupsCache {
+  itemsByAsset: WeakMap<MediaLibrary.Asset, PhotoItem>;
+  groupsById: Map<string, PhotoDateGroup>;
+}
+
+export const createLocalGroupsCache = (): LocalGroupsCache => ({
+  itemsByAsset: new WeakMap(),
+  groupsById: new Map(),
+});
+
+const isSamePhotoList = (first: readonly TimelinePhotoItem[], second: readonly TimelinePhotoItem[]): boolean =>
+  first.length === second.length && first.every((photo, index) => photo === second[index]);
+
+/**
+ * Groups the assets by day. When `cache` is given, photo items and groups equal to the ones it holds
+ * keep their object identity, and `cache` is replaced with the entries of the returned groups.
+ */
 export const groupAssetsByDate = (
   assets: MediaLibrary.Asset[],
   syncedIds: Set<string>,
   burstRepresentativeIdSet?: Set<string>,
   incompleteBurstIdSet?: Set<string>,
   cloudDeletedIds?: Set<string>,
+  cache?: LocalGroupsCache,
 ): PhotoDateGroup[] => {
   const now = new Date();
   const groupMap = new Map<string, { label: string; photos: PhotoItem[] }>();
+  const nextItemsByAsset = new WeakMap<MediaLibrary.Asset, PhotoItem>();
 
   for (const asset of assets) {
     const date = new Date(asset.creationTime);
@@ -81,16 +106,37 @@ export const groupAssetsByDate = (
       group = { label: getDateLabel(date, now), photos: [] };
       groupMap.set(groupKey, group);
     }
-    group.photos.push(
-      assetToPhotoItem(asset, syncedIds, burstRepresentativeIdSet, incompleteBurstIdSet, cloudDeletedIds),
-    );
+
+    const cachedItem = cache?.itemsByAsset.get(asset);
+    const isCachedItemCurrent =
+      cachedItem !== undefined &&
+      cachedItem.backupState === getBackupState(asset, syncedIds, cloudDeletedIds) &&
+      cachedItem.isBurst === (burstRepresentativeIdSet?.has(asset.id) ?? false) &&
+      cachedItem.isBurstUploadIncomplete === (incompleteBurstIdSet?.has(asset.id) ?? false);
+    const item = isCachedItemCurrent
+      ? cachedItem
+      : assetToPhotoItem(asset, syncedIds, burstRepresentativeIdSet, incompleteBurstIdSet, cloudDeletedIds);
+    nextItemsByAsset.set(asset, item);
+    group.photos.push(item);
   }
 
-  return Array.from(groupMap.entries()).map(([key, { label, photos }]) => ({
-    id: key,
-    label,
-    photos,
-  }));
+  const nextGroupsById = new Map<string, PhotoDateGroup>();
+  const groups = Array.from(groupMap.entries()).map(([key, { label, photos }]) => {
+    const cachedGroup = cache?.groupsById.get(key);
+    const resolvedGroup =
+      cachedGroup && cachedGroup.label === label && isSamePhotoList(cachedGroup.photos, photos)
+        ? cachedGroup
+        : { id: key, label, photos };
+    nextGroupsById.set(key, resolvedGroup);
+    return resolvedGroup;
+  });
+
+  if (cache) {
+    cache.itemsByAsset = nextItemsByAsset;
+    cache.groupsById = nextGroupsById;
+  }
+
+  return groups;
 };
 
 export type GroupSyncStatusInputs = Omit<Parameters<typeof getGroupSyncStatus>[0], 'group'>;
@@ -174,6 +220,24 @@ export const cloudEntryToPhotoItem = (entry: CloudAssetEntry): CloudPhotoItem =>
   isFavorite: entry.isFavorite ?? false,
 });
 
+/**
+ * Replaces each item of `nextItems` with the item of `previousItems` that has the same id and equal content.
+ * Returns `previousItems` itself when the result matches it item by item.
+ */
+export const reuseUnchangedCloudItems = (
+  previousItems: CloudPhotoItem[],
+  nextItems: CloudPhotoItem[],
+): CloudPhotoItem[] => {
+  const previousItemsById = new Map(previousItems.map((item) => [item.id, item]));
+  const reusedItems = nextItems.map((item) => {
+    const previousItem = previousItemsById.get(item.id);
+    return previousItem !== undefined && shallowEqual(previousItem, item) ? previousItem : item;
+  });
+  const isSameList =
+    reusedItems.length === previousItems.length && reusedItems.every((item, index) => item === previousItems[index]);
+  return isSameList ? previousItems : reusedItems;
+};
+
 const getTimelineItemTimestamp = (item: TimelinePhotoItem): number =>
   item.type === 'cloud-only'
     ? (resolveAssetCreationTime(item.creationTimeApi, item.folderDate) ?? item.folderDate)
@@ -188,36 +252,91 @@ const sortByRealTimeDesc = (photos: TimelinePhotoItem[]): TimelinePhotoItem[] =>
     })
     .map(({ photo }) => photo);
 
-export const mergeCloudIntoGroups = (localGroups: PhotoDateGroup[], cloudItems: CloudPhotoItem[]): PhotoDateGroup[] => {
-  if (cloudItems.length === 0) return localGroups;
-
-  const now = new Date();
-
-  const cloudByKey = new Map<string, CloudPhotoItem[]>();
+export const groupCloudItemsByDay = (cloudItems: CloudPhotoItem[]): Map<string, CloudPhotoItem[]> => {
+  const cloudByDay = new Map<string, CloudPhotoItem[]>();
   for (const item of cloudItems) {
     const key = new Date(item.folderDate).toDateString();
-    let list = cloudByKey.get(key);
+    let list = cloudByDay.get(key);
     if (!list) {
       list = [];
-      cloudByKey.set(key, list);
+      cloudByDay.set(key, list);
     }
     list.push(item);
   }
+  return cloudByDay;
+};
+
+interface MergedDay {
+  localGroup: PhotoDateGroup | undefined;
+  cloudItems: CloudPhotoItem[];
+  group: PhotoDateGroup;
+}
+
+export interface MergedDaysCache {
+  days: Map<string, MergedDay>;
+}
+
+export const createMergedDaysCache = (): MergedDaysCache => ({ days: new Map() });
+
+/**
+ * Merges the cloud items of each day into the local groups. When `cache` is given, a day built from
+ * the same local group and the same cloud items, in the same order, as the one it holds keeps its object identity,
+ * and `cache.days` is replaced with the days of the returned groups.
+ */
+export const mergeCloudIntoGroups = (
+  localGroups: PhotoDateGroup[],
+  cloudByDay: Map<string, CloudPhotoItem[]>,
+  cache?: MergedDaysCache,
+): PhotoDateGroup[] => {
+  if (cloudByDay.size === 0) {
+    if (cache) {
+      cache.days = new Map();
+    }
+    return localGroups;
+  }
+
+  const now = new Date();
+  const nextDays = new Map<string, MergedDay>();
+
+  const resolveDay = (
+    key: string,
+    localGroup: PhotoDateGroup | undefined,
+    cloudItems: CloudPhotoItem[],
+    label: string,
+    buildPhotos: () => TimelinePhotoItem[],
+  ): PhotoDateGroup => {
+    const cachedDay = cache?.days.get(key);
+    const group =
+      cachedDay &&
+      cachedDay.localGroup === localGroup &&
+      isSamePhotoList(cachedDay.cloudItems, cloudItems) &&
+      cachedDay.group.label === label
+        ? cachedDay.group
+        : { id: key, label, photos: buildPhotos() };
+    nextDays.set(key, { localGroup, cloudItems, group });
+    return group;
+  };
 
   const processedKeys = new Set<string>();
   const result: PhotoDateGroup[] = localGroups.map((group) => {
     processedKeys.add(group.id);
-    const extra = cloudByKey.get(group.id);
+    const extra = cloudByDay.get(group.id);
     if (!extra) {
       return group; // no cloud additions — preserve reference so FlashList skips these cells
     }
-    return { ...group, photos: sortByRealTimeDesc([...group.photos, ...extra]) };
+    return resolveDay(group.id, group, extra, group.label, () => sortByRealTimeDesc([...group.photos, ...extra]));
   });
 
-  for (const [key, photos] of cloudByKey) {
-    if (processedKeys.has(key)) continue;
-    const date = new Date(key);
-    result.push({ id: key, label: getDateLabel(date, now), photos: sortByRealTimeDesc(photos) });
+  for (const [key, photos] of cloudByDay) {
+    if (processedKeys.has(key)) {
+      continue;
+    }
+    const label = getDateLabel(new Date(key), now);
+    result.push(resolveDay(key, undefined, photos, label, () => sortByRealTimeDesc(photos)));
+  }
+
+  if (cache) {
+    cache.days = nextDays;
   }
 
   return result
