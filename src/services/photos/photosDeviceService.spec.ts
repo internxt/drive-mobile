@@ -171,6 +171,38 @@ describe('photosDeviceService', () => {
       expect(mockPhotos.listDevices).toHaveBeenCalledTimes(2);
     });
 
+    test('when the device list is reset while a request is still running, then the late answer is neither kept nor saved', async () => {
+      const slowRequest = makeDeferredDevices();
+      mockPhotos.listDevices.mockReturnValueOnce(slowRequest.promise);
+      mockPhotos.listDevices.mockResolvedValue([existingDevice]);
+
+      const firstCall = photosDeviceService.listDevicesWithFallback(CURRENT_DEVICE_ID);
+      photosDeviceService.resetDeviceListState();
+      slowRequest.resolveDevices([existingDevice]);
+      await firstCall;
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(mockAsyncStorageService.saveItem).not.toHaveBeenCalledWith(
+        AsyncStorageKey.PhotosDevicesCache,
+        expect.anything(),
+      );
+
+      await photosDeviceService.listDevicesWithFallback(CURRENT_DEVICE_ID);
+
+      expect(mockPhotos.listDevices).toHaveBeenCalledTimes(2);
+    });
+
+    test('when a device is created, then the next listing asks the server again', async () => {
+      mockPhotos.listDevices.mockResolvedValue([existingDevice]);
+      mockPhotos.createDevice.mockResolvedValue(existingDevice);
+
+      await photosDeviceService.listDevicesWithFallback(CURRENT_DEVICE_ID);
+      await photosDeviceService.createDevice('New device');
+      await photosDeviceService.listDevicesWithFallback(CURRENT_DEVICE_ID);
+
+      expect(mockPhotos.listDevices).toHaveBeenCalledTimes(2);
+    });
+
     test('when the request fails and nothing is known, then an empty list is returned', async () => {
       mockPhotos.listDevices.mockRejectedValue(new Error('network error'));
 
