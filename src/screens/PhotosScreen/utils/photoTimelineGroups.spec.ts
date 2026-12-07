@@ -118,11 +118,11 @@ describe('date label formatting', () => {
       strings.setLanguage('en');
     });
 
-    test("when the app is in Spanish, then today's photos are labelled in Spanish", () => {
+    test('when the app is in Spanish, then photos taken today are labelled in Spanish', () => {
       expect(getDateLabel(new Date('2024-06-15T08:00:00'), now)).toBe('Hoy');
     });
 
-    test("when the app is in Spanish, then yesterday's photos are labelled in Spanish", () => {
+    test('when the app is in Spanish, then photos taken yesterday are labelled in Spanish', () => {
       expect(getDateLabel(new Date('2024-06-14T08:00:00'), now)).toBe('Ayer');
     });
 
