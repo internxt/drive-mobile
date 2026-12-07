@@ -2,7 +2,7 @@ import { driveFileService } from '@internxt-mobile/services/drive/file';
 import { act, renderHook } from '@testing-library/react-native';
 import { photosLocalDB } from 'src/services/photos/database/photosLocalDB';
 import { CloudPhotoItem } from '../types';
-import { useCloudThumbnail } from './useCloudThumbnail';
+import { THUMBNAIL_REQUEST_SETTLE_MS, useCloudThumbnail } from './useCloudThumbnail';
 
 jest.mock('@internxt-mobile/services/drive/file', () => ({
   driveFileService: {
@@ -40,9 +40,20 @@ const makeCloudItem = (overrides: Partial<CloudPhotoItem> = {}): CloudPhotoItem 
 });
 
 beforeEach(() => {
+  jest.useFakeTimers();
   jest.clearAllMocks();
   mockPhotosLocalDB.setCloudThumbnailPath.mockResolvedValue(undefined);
 });
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+const advanceSettleTime = async () => {
+  await act(async () => {
+    jest.advanceTimersByTime(THUMBNAIL_REQUEST_SETTLE_MS);
+  });
+};
 
 describe('useCloudThumbnail', () => {
   test('when the item already has a local thumbnail path, then the drive API is not called', async () => {
@@ -69,9 +80,7 @@ describe('useCloudThumbnail', () => {
 
     const { result } = renderHook(() => useCloudThumbnail(item));
 
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await advanceSettleTime();
 
     expect(result.current.uri).toBe('/downloaded/thumb.jpg');
     expect(mockDriveFileService.getThumbnail).toHaveBeenCalledTimes(1);
@@ -84,9 +93,7 @@ describe('useCloudThumbnail', () => {
 
     renderHook(() => useCloudThumbnail(item));
 
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await advanceSettleTime();
 
     expect(mockPhotosLocalDB.setCloudThumbnailPath).toHaveBeenCalledWith('remote-1', '/downloaded/thumb.jpg');
   });
@@ -98,9 +105,7 @@ describe('useCloudThumbnail', () => {
 
     const { result } = renderHook(() => useCloudThumbnail(item));
 
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await advanceSettleTime();
 
     expect(result.current.uri).toBeNull();
     expect(mockPhotosLocalDB.setCloudThumbnailPath).not.toHaveBeenCalled();
@@ -138,6 +143,7 @@ describe('useCloudThumbnail', () => {
     await act(async () => {
       rerender({ item: itemB });
     });
+    await advanceSettleTime();
 
     expect(result.current.uri).toBe('/downloaded/thumb-b.jpg');
     expect(mockDriveFileService.getThumbnail).toHaveBeenCalledTimes(1);
@@ -155,6 +161,7 @@ describe('useCloudThumbnail', () => {
 
     const { result, unmount } = renderHook(() => useCloudThumbnail(item));
 
+    await advanceSettleTime();
     unmount();
 
     await act(async () => {
@@ -205,5 +212,63 @@ describe('useCloudThumbnail', () => {
 
     expect(result.current.uri).toBeNull();
     expect(mockPhotosLocalDB.setCloudThumbnailPath).toHaveBeenCalledWith('remote-1', null);
+  });
+
+  test('when the settle time has not passed, then no thumbnail is requested', async () => {
+    renderHook(() => useCloudThumbnail(makeCloudItem({ thumbnailPath: null })));
+
+    await act(async () => {
+      jest.advanceTimersByTime(THUMBNAIL_REQUEST_SETTLE_MS - 1);
+    });
+
+    expect(mockDriveFileService.getThumbnail).not.toHaveBeenCalled();
+  });
+
+  test('when the settle time has passed, then the thumbnail is requested', async () => {
+    mockDriveFileService.getThumbnail.mockResolvedValueOnce({ uri: '/downloaded/thumb.jpg' } as never);
+
+    renderHook(() => useCloudThumbnail(makeCloudItem({ thumbnailPath: null })));
+    await advanceSettleTime();
+
+    expect(mockDriveFileService.getThumbnail).toHaveBeenCalledTimes(1);
+  });
+
+  test('when the cell unmounts before the settle time, then no thumbnail is requested', async () => {
+    const { unmount } = renderHook(() => useCloudThumbnail(makeCloudItem({ thumbnailPath: null })));
+
+    unmount();
+    await advanceSettleTime();
+
+    expect(mockDriveFileService.getThumbnail).not.toHaveBeenCalled();
+  });
+
+  test('when the cell switches to another item before the settle time, then only the new item is requested', async () => {
+    mockDriveFileService.getThumbnail.mockResolvedValue({ uri: '/downloaded/thumb.jpg' } as never);
+    const itemA = makeCloudItem({ id: 'remote-1', thumbnailBucketFile: 'file-1' });
+    const itemB = makeCloudItem({ id: 'remote-2', thumbnailBucketFile: 'file-2' });
+
+    const { rerender } = renderHook(({ item }) => useCloudThumbnail(item), { initialProps: { item: itemA } });
+    await act(async () => {
+      jest.advanceTimersByTime(THUMBNAIL_REQUEST_SETTLE_MS - 1);
+    });
+    await act(async () => {
+      rerender({ item: itemB });
+    });
+    await advanceSettleTime();
+
+    expect(mockDriveFileService.getThumbnail).toHaveBeenCalledTimes(1);
+    expect(mockDriveFileService.getThumbnail).toHaveBeenCalledWith(
+      expect.objectContaining({ bucketFile: 'file-2' }),
+      expect.anything(),
+    );
+  });
+
+  test('when the item has a persisted path, then it shows immediately and no timer requests a thumbnail', async () => {
+    const { result } = renderHook(() => useCloudThumbnail(makeCloudItem({ thumbnailPath: '/local/thumb.jpg' })));
+
+    expect(result.current.uri).toBe('/local/thumb.jpg');
+    await advanceSettleTime();
+
+    expect(mockDriveFileService.getThumbnail).not.toHaveBeenCalled();
   });
 });

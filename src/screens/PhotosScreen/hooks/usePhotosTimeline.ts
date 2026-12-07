@@ -5,12 +5,12 @@ import { TimelineDateGroup } from '../components/PhotosTimeline';
 import { PhotoDateGroup } from '../types';
 import {
   createLocalGroupsCache,
+  createMergedDaysCache,
   filterCloudItemsAfterDayOf,
   GroupSyncStatusInputs,
   groupAssetsByDate,
   groupCloudItemsByDay,
   mergeCloudIntoGroups,
-  MergedDaysCache,
 } from '../utils/photoTimelineGroups';
 import { useCloudAssets } from './useCloudAssets';
 import { useLocalAssets } from './useLocalAssets';
@@ -61,7 +61,7 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
   const assetUploadErroredCount = useAppSelector((state) => state.photos.assetUploadErroredCount);
 
   const localGroupsCacheRef = useRef(createLocalGroupsCache());
-  const mergedDaysCacheRef = useRef<MergedDaysCache>(new Map());
+  const mergedDaysCacheRef = useRef(createMergedDaysCache());
   const previousMergedGroupsRef = useRef<PhotoDateGroup[]>([]);
 
   const localGroups = useMemo(

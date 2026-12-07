@@ -273,6 +273,34 @@ describe('PhotoCloudBrowser.recordSyncedAsset', () => {
     expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalled();
   });
 
+  test('when a photo is linked to a file that was already in the cloud list, then the cloud list is told to refresh', async () => {
+    mockPhotosLocalDB.getStatus.mockResolvedValueOnce(makeAssetSyncEntry());
+    mockPhotosLocalDB.getCloudAssetById.mockResolvedValueOnce({ remoteFileId: 'remote-1' } as never);
+    const onCloudIndexUpdated = jest.fn();
+    const unsubscribe = photoCloudBrowser.subscribeToCloudIndexUpdates(onCloudIndexUpdated);
+    const fetchMonthSpy = jest.spyOn(photoCloudBrowser, 'fetchMonth').mockResolvedValue(0);
+
+    await photoCloudBrowser.recordSyncedAsset('asset-1', 'device-1');
+
+    expect(onCloudIndexUpdated).toHaveBeenCalled();
+    unsubscribe();
+    fetchMonthSpy.mockRestore();
+  });
+
+  test('when a photo is uploaded as a new file, then the cloud list is not told to refresh', async () => {
+    mockPhotosLocalDB.getStatus.mockResolvedValueOnce(makeAssetSyncEntry());
+    mockPhotosLocalDB.getCloudAssetById.mockResolvedValueOnce(null);
+    const onCloudIndexUpdated = jest.fn();
+    const unsubscribe = photoCloudBrowser.subscribeToCloudIndexUpdates(onCloudIndexUpdated);
+    const fetchMonthSpy = jest.spyOn(photoCloudBrowser, 'fetchMonth').mockResolvedValue(0);
+
+    await photoCloudBrowser.recordSyncedAsset('asset-1', 'device-1');
+
+    expect(onCloudIndexUpdated).not.toHaveBeenCalled();
+    unsubscribe();
+    fetchMonthSpy.mockRestore();
+  });
+
   test('when no device id is known, then nothing is recorded', async () => {
     await photoCloudBrowser.recordSyncedAsset('asset-1', null);
 
