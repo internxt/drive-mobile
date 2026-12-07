@@ -181,4 +181,20 @@ describe('usePhotosTimeline', () => {
     const allIds = result.current.timelineDateGroups.flatMap((entry) => entry.group.photos.map((photo) => photo.id));
     expect(allIds).toContain('cloud-older');
   });
+
+  test('when only the number of uploaded photos changes, then the timeline groups keep the same reference', () => {
+    const { result, rerender } = renderHook(() => usePhotosTimeline(null));
+    const previousGroups = result.current.timelineDateGroups;
+    const previousInputs = result.current.syncStatusInputs;
+
+    const uploadingState = { ...photosState, syncStatus: 'uploading', sessionTotalAssets: 5, sessionUploadedAssets: 2 };
+    mockUseAppSelector.mockImplementation((selector: (s: { photos: typeof photosState }) => unknown) =>
+      selector({ photos: uploadingState }),
+    );
+    rerender({});
+
+    expect(result.current.timelineDateGroups).toBe(previousGroups);
+    expect(result.current.syncStatusInputs).not.toBe(previousInputs);
+    expect(result.current.syncStatusInputs).toMatchObject({ remainingCount: 3, backupProgress: 0.4 });
+  });
 });
