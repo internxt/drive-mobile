@@ -1,4 +1,5 @@
 import * as MediaLibrary from 'expo-media-library/legacy';
+import strings from 'assets/lang/strings';
 import { isVideoExtension } from 'src/services/drive/file/utils/exifHelpers';
 import { CloudAssetEntry } from 'src/services/photos/database/photosLocalDB';
 import { isLivePhotoAsset } from 'src/services/photos/livePhoto.constants';
@@ -16,8 +17,20 @@ export const formatVideoDuration = (seconds: number): string => {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 };
 
-const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short' });
-const FULL_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
+const dateFormattersByLanguage = new Map<string, { short: Intl.DateTimeFormat; full: Intl.DateTimeFormat }>();
+
+const getDateFormatters = () => {
+  const language = strings.getLanguage();
+  let formatters = dateFormattersByLanguage.get(language);
+  if (!formatters) {
+    formatters = {
+      short: new Intl.DateTimeFormat(language, { day: 'numeric', month: 'short' }),
+      full: new Intl.DateTimeFormat(language, { day: 'numeric', month: 'short', year: 'numeric' }),
+    };
+    dateFormattersByLanguage.set(language, formatters);
+  }
+  return formatters;
+};
 
 export const getYesterdayDateString = (now: Date): string => new Date(now.getTime() - MS_PER_DAY).toDateString();
 
@@ -29,17 +42,17 @@ export const getDateLabel = (
   dateString: string = date.toDateString(),
 ): string => {
   if (dateString === todayDateString) {
-    return 'Today';
+    return strings.screens.photos.groupHeader.today;
   }
   if (dateString === yesterdayDateString) {
-    return 'Yesterday';
+    return strings.screens.photos.groupHeader.yesterday;
   }
 
   if (date.getFullYear() === now.getFullYear()) {
-    return SHORT_DATE_FORMATTER.format(date);
+    return getDateFormatters().short.format(date);
   }
 
-  return FULL_DATE_FORMATTER.format(date);
+  return getDateFormatters().full.format(date);
 };
 
 const getBackupState = (

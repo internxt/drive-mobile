@@ -1,3 +1,4 @@
+import strings from 'assets/lang/strings';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { CloudAssetEntry } from 'src/services/photos/database/photosLocalDB';
 import { TimelineDateGroup } from '../components/PhotosTimeline';
@@ -105,6 +106,30 @@ describe('date label formatting', () => {
     const label = getDateLabel(new Date('2023-03-01T12:00:00'), now);
     expect(label).toContain('Mar');
     expect(label).toContain('2023');
+  });
+
+  describe('when the app is in Spanish', () => {
+    beforeEach(() => {
+      strings.setLanguage('es');
+    });
+
+    afterEach(() => {
+      strings.setLanguage('en');
+    });
+
+    test("when the app is in Spanish, then today's photos are labelled in Spanish", () => {
+      expect(getDateLabel(new Date('2024-06-15T08:00:00'), now)).toBe('Hoy');
+    });
+
+    test("when the app is in Spanish, then yesterday's photos are labelled in Spanish", () => {
+      expect(getDateLabel(new Date('2024-06-14T08:00:00'), now)).toBe('Ayer');
+    });
+
+    test('when the app is in Spanish, then the date label uses Spanish month names', () => {
+      const label = getDateLabel(new Date('2024-03-01T12:00:00'), now);
+      expect(label).toContain('mar');
+      expect(label).not.toContain('Mar');
+    });
   });
 });
 
