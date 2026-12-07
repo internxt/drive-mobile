@@ -1,9 +1,8 @@
-import { isEqual } from 'lodash';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { photosLocalDB } from 'src/services/photos/database/photosLocalDB';
 import { useAppSelector } from 'src/store/hooks';
 import { CloudPhotoItem } from '../types';
-import { cloudEntryToPhotoItem } from '../utils/photoTimelineGroups';
+import { cloudEntryToPhotoItem, reuseUnchangedCloudItems } from '../utils/photoTimelineGroups';
 
 export interface CloudAssetsResult {
   cloudItems: CloudPhotoItem[];
@@ -13,7 +12,6 @@ export interface CloudAssetsResult {
 export const useCloudAssets = (deviceFilterId?: string | null): CloudAssetsResult => {
   const [cloudItems, setCloudItems] = useState<CloudPhotoItem[]>([]);
   const cloudFetchRevision = useAppSelector((state) => state.photos.cloudFetchRevision);
-  const sessionUploadedAssets = useAppSelector((state) => state.photos.sessionUploadedAssets);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const reloadCloudFromDB = useCallback(async () => {
@@ -27,8 +25,8 @@ export const useCloudAssets = (deviceFilterId?: string | null): CloudAssetsResul
       (cloudEntry) => !syncedRemoteIds.has(cloudEntry.remoteFileId) && cloudEntry.livePhotoRole !== 'paired_video',
     );
     const nextItems = deduplicated.map(cloudEntryToPhotoItem);
-    // Avoid rerenders when the new list is identical to the previous one (e.g., during a background sync tick)
-    setCloudItems((prev) => (isEqual(prev, nextItems) ? prev : nextItems));
+    // Unchanged items keep their object, and an unchanged list keeps the previous array
+    setCloudItems((previousItems) => reuseUnchangedCloudItems(previousItems, nextItems));
   }, [deviceFilterId]);
 
   useEffect(() => {
@@ -44,7 +42,7 @@ export const useCloudAssets = (deviceFilterId?: string | null): CloudAssetsResul
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [reloadCloudFromDB, cloudFetchRevision, sessionUploadedAssets]);
+  }, [reloadCloudFromDB, cloudFetchRevision]);
 
   return { cloudItems, reloadCloud: reloadCloudFromDB };
 };
