@@ -1,4 +1,5 @@
 import * as MediaLibrary from 'expo-media-library/legacy';
+import { shallowEqual } from 'react-redux';
 import { isVideoExtension } from 'src/services/drive/file/utils/exifHelpers';
 import { CloudAssetEntry } from 'src/services/photos/database/photosLocalDB';
 import { isLivePhotoAsset } from 'src/services/photos/livePhoto.constants';
@@ -219,6 +220,24 @@ export const cloudEntryToPhotoItem = (entry: CloudAssetEntry): CloudPhotoItem =>
   isFavorite: entry.isFavorite ?? false,
 });
 
+/**
+ * Replaces each item of `nextItems` with the item of `previousItems` that has the same id and equal content.
+ * Returns `previousItems` itself when the result matches it item by item.
+ */
+export const reuseUnchangedCloudItems = (
+  previousItems: CloudPhotoItem[],
+  nextItems: CloudPhotoItem[],
+): CloudPhotoItem[] => {
+  const previousItemsById = new Map(previousItems.map((item) => [item.id, item]));
+  const reusedItems = nextItems.map((item) => {
+    const previousItem = previousItemsById.get(item.id);
+    return previousItem !== undefined && shallowEqual(previousItem, item) ? previousItem : item;
+  });
+  const isSameList =
+    reusedItems.length === previousItems.length && reusedItems.every((item, index) => item === previousItems[index]);
+  return isSameList ? previousItems : reusedItems;
+};
+
 const getTimelineItemTimestamp = (item: TimelinePhotoItem): number =>
   item.type === 'cloud-only'
     ? (resolveAssetCreationTime(item.creationTimeApi, item.folderDate) ?? item.folderDate)
@@ -247,18 +266,22 @@ export const groupCloudItemsByDay = (cloudItems: CloudPhotoItem[]): Map<string, 
   return cloudByDay;
 };
 
-export interface MergedDay {
+interface MergedDay {
   localGroup: PhotoDateGroup | undefined;
   cloudItems: CloudPhotoItem[];
   group: PhotoDateGroup;
 }
 
-export type MergedDaysCache = Map<string, MergedDay>;
+export interface MergedDaysCache {
+  days: Map<string, MergedDay>;
+}
+
+export const createMergedDaysCache = (): MergedDaysCache => ({ days: new Map() });
 
 /**
  * Merges the cloud items of each day into the local groups. When `cache` is given, a day built from
  * the same local group and the same cloud items, in the same order, as the one it holds keeps its object identity,
- * and `cache` is replaced with the days of the returned groups.
+ * and `cache.days` is replaced with the days of the returned groups.
  */
 export const mergeCloudIntoGroups = (
   localGroups: PhotoDateGroup[],
@@ -266,12 +289,14 @@ export const mergeCloudIntoGroups = (
   cache?: MergedDaysCache,
 ): PhotoDateGroup[] => {
   if (cloudByDay.size === 0) {
-    cache?.clear();
+    if (cache) {
+      cache.days = new Map();
+    }
     return localGroups;
   }
 
   const now = new Date();
-  const nextDays: MergedDaysCache = new Map();
+  const nextDays = new Map<string, MergedDay>();
 
   const resolveDay = (
     key: string,
@@ -280,7 +305,7 @@ export const mergeCloudIntoGroups = (
     label: string,
     buildPhotos: () => TimelinePhotoItem[],
   ): PhotoDateGroup => {
-    const cachedDay = cache?.get(key);
+    const cachedDay = cache?.days.get(key);
     const group =
       cachedDay &&
       cachedDay.localGroup === localGroup &&
@@ -311,8 +336,7 @@ export const mergeCloudIntoGroups = (
   }
 
   if (cache) {
-    cache.clear();
-    nextDays.forEach((day, key) => cache.set(key, day));
+    cache.days = nextDays;
   }
 
   return result
