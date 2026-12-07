@@ -8,6 +8,7 @@ import { PhotosDisabledReason, PhotoSyncStatus } from 'src/store/slices/photos';
 import { GroupSyncStatus } from '../components/GroupHeader/PhotosGroupHeader';
 import { TimelineDateGroup } from '../components/PhotosTimeline';
 import { CloudPhotoItem, PhotoBackupState, PhotoDateGroup, PhotoItem, TimelinePhotoItem } from '../types';
+import { getDateFormatter } from './dateFormatters';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -15,21 +16,6 @@ export const formatVideoDuration = (seconds: number): string => {
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, '0')}`;
-};
-
-const dateFormattersByLanguage = new Map<string, { short: Intl.DateTimeFormat; full: Intl.DateTimeFormat }>();
-
-const getDateFormatters = () => {
-  const language = strings.getLanguage();
-  let formatters = dateFormattersByLanguage.get(language);
-  if (!formatters) {
-    formatters = {
-      short: new Intl.DateTimeFormat(language, { day: 'numeric', month: 'short' }),
-      full: new Intl.DateTimeFormat(language, { day: 'numeric', month: 'short', year: 'numeric' }),
-    };
-    dateFormattersByLanguage.set(language, formatters);
-  }
-  return formatters;
 };
 
 export const getYesterdayDateString = (now: Date): string => new Date(now.getTime() - MS_PER_DAY).toDateString();
@@ -49,10 +35,10 @@ export const getDateLabel = (
   }
 
   if (date.getFullYear() === now.getFullYear()) {
-    return getDateFormatters().short.format(date);
+    return getDateFormatter('dayMonth').format(date);
   }
 
-  return getDateFormatters().full.format(date);
+  return getDateFormatter('dayMonthYear').format(date);
 };
 
 const getBackupState = (
