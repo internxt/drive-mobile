@@ -14,7 +14,7 @@ jest.mock('./PhotoMediaLibraryService', () => ({
 }));
 
 jest.mock('./database/photosLocalDB', () => ({
-  photosLocalDB: { getCloudAssetById: jest.fn(), upsertCloudAsset: jest.fn() },
+  photosLocalDB: { getCloudAssetById: jest.fn(), upsertCloudAsset: jest.fn(), updateCloudAssetContentRef: jest.fn() },
 }));
 
 jest.mock('src/services/FileSystemService', () => ({
@@ -60,6 +60,7 @@ const mockDownloadFile = driveFileService.downloadFile as jest.Mock;
 const mockReadDir = fileSystemService.readDir as jest.Mock;
 const mockGetFileMetadata = storageService.getFileMetadata as jest.Mock;
 const mockUpsertCloudAsset = photosLocalDB.upsertCloudAsset as jest.Mock;
+const mockUpdateCloudAssetContentRef = photosLocalDB.updateCloudAssetContentRef as jest.Mock;
 
 const makeLocalItem = (overrides: Partial<PhotoItem> = {}): PhotoItem => ({
   id: 'ABCD-1234/L0/001',
@@ -366,9 +367,7 @@ describe('getting the video of a Live Photo that is only in the cloud', () => {
       expect.objectContaining({ downloadPath: `${PREVIEW_DIR}video-uuid.new-content.mov` }),
       200,
     );
-    expect(mockUpsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ fileId: 'new-content', fileSize: 200 }),
-    );
+    expect(mockUpdateCloudAssetContentRef).toHaveBeenCalledWith('video-uuid', 'new-content', 'photos-bucket', 200);
     expect(result?.videoPath).toBe(`${PREVIEW_DIR}video-uuid.new-content.mov`);
   });
 
@@ -400,9 +399,7 @@ describe('getting the video of a Live Photo that is only in the cloud', () => {
       expect.objectContaining({ downloadPath: `${PREVIEW_DIR}cloud-uuid-1.edited-photo.jpg` }),
       60,
     );
-    expect(mockUpsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ remoteFileId: 'cloud-uuid-1', fileId: 'edited-photo', fileSize: 60 }),
-    );
+    expect(mockUpdateCloudAssetContentRef).toHaveBeenCalledWith('cloud-uuid-1', 'edited-photo', 'photos-bucket', 60);
     expect(result).toEqual({
       photoPath: `${PREVIEW_DIR}cloud-uuid-1.edited-photo.jpg`,
       videoPath: `${PREVIEW_DIR}video-uuid.old-content.mov`,
@@ -432,7 +429,7 @@ describe('getting the video of a Live Photo that is only in the cloud', () => {
       expect.objectContaining({ downloadPath: `${PREVIEW_DIR}video-uuid.old-content.mov` }),
       100,
     );
-    expect(mockUpsertCloudAsset).not.toHaveBeenCalled();
+    expect(mockUpdateCloudAssetContentRef).not.toHaveBeenCalled();
     expect(result?.videoPath).toBe(`${PREVIEW_DIR}video-uuid.old-content.mov`);
   });
 

@@ -809,6 +809,21 @@ class PhotosLocalDB {
     await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.upsert, this.buildCloudAssetUpsertParams(entry));
   }
 
+  async updateCloudAssetContentRef(
+    remoteFileId: string,
+    fileId: string,
+    bucket: string,
+    fileSize: number,
+  ): Promise<void> {
+    this.ensureOpen();
+    await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.updateContentRef, [
+      fileId,
+      bucket,
+      fileSize,
+      remoteFileId,
+    ]);
+  }
+
   /**
    * Upserts cloud assets in bulk (see `SqliteService.executeBulk`). Keeps the stored Live Photo pairing of a photo
    * row when the incoming row has none.

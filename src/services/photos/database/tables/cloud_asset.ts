@@ -210,6 +210,7 @@ const statements = {
     WHERE remote_file_id = ?;
   `,
 
+  updateContentRef: `UPDATE ${TABLE_NAME} SET file_id = ?, bucket = ?, file_size = ? WHERE remote_file_id = ?;`,
 
   linkPairedVideoByAssetId: `
     UPDATE ${TABLE_NAME}

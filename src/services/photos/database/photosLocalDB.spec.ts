@@ -951,6 +951,16 @@ describe('photosLocalDB cloud asset methods', () => {
     expect(params).toEqual(['/path/to/thumb.jpg', 'remote-1']);
   });
 
+  test('when the content reference of a cloud asset is updated, then only the content columns are written', async () => {
+    await photosLocalDB.updateCloudAssetContentRef('remote-1', 'file-2', 'bucket-2', 200);
+
+    expect(mockSqlite.executeSql).toHaveBeenCalledWith(
+      expect.anything(),
+      cloudAssetTable.statements.updateContentRef,
+      ['file-2', 'bucket-2', 200, 'remote-1'],
+    );
+  });
+
   test('when a cloud asset is deleted, then the photos pointing to it are unpaired before the row is removed', async () => {
     const executeSql = jest.fn();
     mockSqlite.transaction.mockImplementation(async (_name, scope) => {

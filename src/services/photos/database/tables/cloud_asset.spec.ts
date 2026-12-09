@@ -422,6 +422,32 @@ describe('cloud asset listing upsert and Live Photo pairing', () => {
   });
 });
 
+describe('cloud asset content reference update', () => {
+  test('when the content reference of a paired photo is updated, then its pairing is kept', () => {
+    const database = new DatabaseSync(':memory:');
+    database.exec(statements.createTable);
+    upsertRow(database, {
+      remoteFileId: 'photo',
+      discoveredAt: DISCOVERED_AT,
+      uploadedAt: CYCLE_STARTED_AT,
+      livePhotoRole: 'photo',
+      pairedRemoteFileId: 'video',
+    });
+
+    database.prepare(statements.updateContentRef).run('new-file', 'new-bucket', 99, 'photo');
+
+    expect(readPairing(database, 'photo')).toEqual({
+      is_live_photo: 1,
+      live_photo_role: 'photo',
+      paired_remote_file_id: 'video',
+    });
+    expect(
+      database.prepare(`SELECT file_id, bucket, file_size FROM ${TABLE_NAME} WHERE remote_file_id = ?`).get('photo'),
+    ).toEqual({ file_id: 'new-file', bucket: 'new-bucket', file_size: 99 });
+    database.close();
+  });
+});
+
 describe('cloud asset unpairing of the photos of a deleted video', () => {
   let database: DatabaseSync;
 
