@@ -717,6 +717,9 @@ class PhotoCloudBrowserService {
     currentDeviceId: string | undefined;
   }): Promise<void> {
     const { onMonthFetched, isCancelled, force, currentDeviceId } = options;
+    if (isCancelled?.()) {
+      return;
+    }
     logger.info(
       `[CloudBrowser] syncAllHistory — currentDeviceId=${currentDeviceId ?? 'none'}, force=${force ?? false}`,
     );
@@ -835,7 +838,7 @@ class PhotoCloudBrowserService {
    * pass ordered by `byOwnDeviceThenNewest`, so what the user is looking at is refreshed first.
    *
    * @param options.currentDeviceId - This device's own folder uuid, or undefined if unknown.
-   * @param options.isCancelled - Polled between months to abort early.
+   * @param options.isCancelled - Polled before listing devices and between months to abort early.
    * @param options.onMonthFetched - Called once per month that changed anything.
    * @param options.skipMonthsCheckedSince - Months whose last delta check is at or after this time are skipped.
    */
@@ -845,6 +848,9 @@ class PhotoCloudBrowserService {
     onMonthFetched?: () => void;
     skipMonthsCheckedSince?: number;
   }): Promise<void> {
+    if (options.isCancelled?.()) {
+      return;
+    }
     const { devices } = await this.listDeviceFolders(options.currentDeviceId);
     const knownMonths = await this.listKnownMonths(devices);
     const monthsToCheck = selectMonthsToCheck(knownMonths, new Date(), options.skipMonthsCheckedSince).sort(
