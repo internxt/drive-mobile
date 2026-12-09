@@ -1,10 +1,15 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { useLanguage } from 'src/hooks/useLanguage';
 import { useAppSelector } from 'src/store/hooks';
 import { TimelineDateGroup } from '../components/PhotosTimeline';
+import { PhotoDateGroup } from '../types';
 import {
+  createLocalGroupsCache,
+  createMergedDaysCache,
   filterCloudItemsAfterDayOf,
-  getGroupSyncStatus,
+  GroupSyncStatusInputs,
   groupAssetsByDate,
+  groupCloudItemsByDay,
   mergeCloudIntoGroups,
 } from '../utils/photoTimelineGroups';
 import { useCloudAssets } from './useCloudAssets';
@@ -12,6 +17,7 @@ import { useLocalAssets } from './useLocalAssets';
 
 export interface PhotosTimelineResult {
   timelineDateGroups: TimelineDateGroup[];
+  syncStatusInputs: GroupSyncStatusInputs;
   isLoading: boolean;
   loadNextPage: () => void;
   reloadLocal: () => Promise<void>;
@@ -26,7 +32,6 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
     hasLoadedAllLocalAssets,
     syncedIds,
     cloudDeletedIds,
-    uploadingIdSet,
     burstRepresentativeIdSet,
     incompleteUploadBurstIdSet: incompleteBurstIdSet,
     localDeletionDetectedCount,
@@ -34,6 +39,7 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
     reload: reloadLocal,
   } = useLocalAssets();
   const { cloudItems, reloadCloud } = useCloudAssets(deviceFilterId);
+  const language = useLanguage();
   const currentDeviceId = useAppSelector((state) => state.photos.deviceId);
   const showLocalAssets = deviceFilterId == null || deviceFilterId === currentDeviceId;
 
@@ -54,27 +60,23 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
   const disabledReason = useAppSelector((state) => state.photos.disabledReason);
   const assetUploadErroredCount = useAppSelector((state) => state.photos.assetUploadErroredCount);
 
+  const localGroupsCacheRef = useRef(createLocalGroupsCache());
+  const mergedDaysCacheRef = useRef(createMergedDaysCache());
+  const previousMergedGroupsRef = useRef<PhotoDateGroup[]>([]);
+
   const localGroups = useMemo(
     () =>
       showLocalAssets
         ? groupAssetsByDate(
             assets,
             syncedIds,
-            uploadingIdSet,
             burstRepresentativeIdSet,
             incompleteBurstIdSet,
             cloudDeletedIds,
+            localGroupsCacheRef.current,
           )
         : [],
-    [
-      showLocalAssets,
-      assets,
-      syncedIds,
-      uploadingIdSet,
-      burstRepresentativeIdSet,
-      incompleteBurstIdSet,
-      cloudDeletedIds,
-    ],
+    [showLocalAssets, assets, syncedIds, burstRepresentativeIdSet, incompleteBurstIdSet, cloudDeletedIds, language],
   );
 
   const readyToMergeCloud = !showLocalAssets || hasLoadedLocalAssetsOnce;
@@ -93,31 +95,38 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
     return filterCloudItemsAfterDayOf(cloudItems, oldestLoadedLocalCreationTime);
   }, [cloudItems, readyToMergeCloud, oldestLoadedLocalCreationTime]);
 
-  const mergedGroups = useMemo(
-    () => mergeCloudIntoGroups(localGroups, mergeableCloudItems),
-    [localGroups, mergeableCloudItems],
-  );
+  const cloudByDay = useMemo(() => groupCloudItemsByDay(mergeableCloudItems), [mergeableCloudItems]);
 
-  const timelineDateGroups = useMemo(() => {
+  const mergedGroups = useMemo(() => {
+    const nextGroups = mergeCloudIntoGroups(localGroups, cloudByDay, mergedDaysCacheRef.current);
+    const previousGroups = previousMergedGroupsRef.current;
+    const isUnchanged =
+      nextGroups.length === previousGroups.length &&
+      nextGroups.every((group, index) => group === previousGroups[index]);
+    if (isUnchanged) {
+      return previousGroups;
+    }
+    previousMergedGroupsRef.current = nextGroups;
+    return nextGroups;
+  }, [localGroups, cloudByDay, language]);
+
+  const timelineDateGroups = useMemo(() => mergedGroups.map((group) => ({ group })), [mergedGroups]);
+
+  const syncStatusInputs = useMemo(() => {
     const sessionRemaining = Math.max(0, sessionTotalAssets - sessionUploadedAssets);
     const pausedFromColdStart = isPaused && sessionTotalAssets === 0 && sessionUploadedAssets === 0;
     const remainingCount = pausedFromColdStart ? pendingBackupAssets : sessionRemaining;
     const backupProgress = sessionTotalAssets > 0 ? sessionUploadedAssets / sessionTotalAssets : undefined;
-    return mergedGroups.map((group) => ({
-      group,
-      syncStatus: getGroupSyncStatus({
-        group,
-        syncStatus,
-        remainingCount,
-        backupProgress,
-        isFetchingCloudHistory,
-        isPaused,
-        disabledReason,
-        assetUploadErroredCount,
-      }),
-    })) as TimelineDateGroup[];
+    return {
+      syncStatus,
+      remainingCount,
+      backupProgress,
+      isFetchingCloudHistory,
+      isPaused,
+      disabledReason,
+      assetUploadErroredCount,
+    };
   }, [
-    mergedGroups,
     syncStatus,
     sessionTotalAssets,
     sessionUploadedAssets,
@@ -128,5 +137,5 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
     assetUploadErroredCount,
   ]);
 
-  return { timelineDateGroups, isLoading, loadNextPage, reloadLocal, reloadCloud };
+  return { timelineDateGroups, syncStatusInputs, isLoading, loadNextPage, reloadLocal, reloadCloud };
 };
