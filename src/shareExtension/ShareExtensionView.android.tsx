@@ -33,7 +33,7 @@ const ShareExtensionView = ({ navigation, route }: RootStackScreenProps<'Android
   const keepFilesUntilSignIn = useKeepFilesUntilSignIn();
   const handleOpenLogin = useCallback(() => {
     keepFilesUntilSignIn(route.params?.files ?? []);
-    navigation.navigate('SignIn');
+    navigation.popTo('SignIn');
   }, [keepFilesUntilSignIn, navigation, route.params?.files]);
 
   const handleSave = useCallback(
