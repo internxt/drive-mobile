@@ -1258,13 +1258,14 @@ class PhotoCloudBrowserService {
       );
     } else {
       await this.reconcileCloudDeletions({ deviceId, year, month, foundIds, currentDeviceId, cycleStartedAt });
+      const newestUpdatedAt = getNewestUpdatedAt(monthFiles);
       await this.localDB.markMonthFullySynced({
         deviceId,
         year,
         month,
         monthFolderUuid,
         fullySyncedAt: now,
-        lastServerUpdatedAt: getNewestUpdatedAt(monthFiles),
+        lastServerUpdatedAt: newestUpdatedAt === null ? null : Math.min(newestUpdatedAt, cycleStartedAt),
       });
     }
 
