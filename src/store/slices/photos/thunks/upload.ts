@@ -395,7 +395,10 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
             signal: uploadCycleAbortSignal,
             uploadPairedVideo: uploadCurrentPairedVideo,
             isQuotaExceededError,
-            onPairedVideoUploaded: ({ previousPairedVideoUuid }) => evictPreviousPairedVideo(previousPairedVideoUuid),
+            onPairedVideoUploaded: async ({ creationTime, previousPairedVideoUuid }) => {
+              photoCloudBrowser.rerunMonthBackfillIfInFlight(deviceId, creationTime, 'after Live Photo video upload');
+              await evictPreviousPairedVideo(previousPairedVideoUuid);
+            },
           });
           for (let i = 0; i < livePhotoRetryResult.completedCount; i++) {
             dispatch(photosSlice.actions.incrementSessionUploadedAssets());

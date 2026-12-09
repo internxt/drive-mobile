@@ -110,6 +110,7 @@ jest.mock('src/services/photos/PhotoCloudBrowser', () => ({
     cleanupOrphanedAssetSync: jest.fn().mockResolvedValue(0),
     recordSyncedAsset: jest.fn().mockResolvedValue(undefined),
     queueMonthBackfill: jest.fn(),
+    rerunMonthBackfillIfInFlight: jest.fn(),
     subscribeToCloudIndexUpdates: jest.fn().mockReturnValue(jest.fn()),
   },
 }));
@@ -1972,7 +1973,7 @@ describe('photos slice', () => {
         expect(mockRetryIncompleteLivePhotos).not.toHaveBeenCalled();
       });
 
-      test('when a retried video is uploaded, then the cached copies of the older video are deleted and its month is not reloaded from the cloud', async () => {
+      test('when a retried video is uploaded, then the cached copies of the older video are deleted and a running read of its month is repeated', async () => {
         mockPhotosLocalDB.getIncompleteLivePhotos
           .mockResolvedValueOnce([{ assetId: 'live-1' }] as never)
           .mockResolvedValue([] as never);
@@ -1985,10 +1986,14 @@ describe('photos slice', () => {
 
         expect(mockEvictCachedPairedVideo).toHaveBeenCalledTimes(1);
         expect(mockEvictCachedPairedVideo).toHaveBeenCalledWith('old-video-uuid');
-        expect(mockCloudBrowser.queueMonthBackfill).not.toHaveBeenCalled();
+        expect(mockCloudBrowser.rerunMonthBackfillIfInFlight).toHaveBeenCalledWith(
+          expect.any(String),
+          1000,
+          'after Live Photo video upload',
+        );
       });
 
-      test('when a retried video is uploaded for a Live Photo that had no video, then nothing is deleted from the cache and its month is not reloaded', async () => {
+      test('when a retried video is uploaded for a Live Photo that had no video, then nothing is deleted from the cache and a running read of its month is still repeated', async () => {
         mockPhotosLocalDB.getIncompleteLivePhotos
           .mockResolvedValueOnce([{ assetId: 'live-1' }] as never)
           .mockResolvedValue([] as never);
@@ -2000,7 +2005,11 @@ describe('photos slice', () => {
         await makeUploadReadyStore().dispatch(runUploadThunk());
 
         expect(mockEvictCachedPairedVideo).not.toHaveBeenCalled();
-        expect(mockCloudBrowser.queueMonthBackfill).not.toHaveBeenCalled();
+        expect(mockCloudBrowser.rerunMonthBackfillIfInFlight).toHaveBeenCalledWith(
+          expect.any(String),
+          1000,
+          'after Live Photo video upload',
+        );
       });
 
       test('when retrying the Live Photo videos fails unexpectedly, then the backup cycle still finishes and uploads the manifest', async () => {

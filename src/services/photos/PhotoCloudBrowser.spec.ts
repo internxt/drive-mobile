@@ -541,6 +541,42 @@ describe('PhotoCloudBrowser month backfill coalescing', () => {
   });
 });
 
+describe('PhotoCloudBrowser.rerunMonthBackfillIfInFlight', () => {
+  const JUNE_2024_CREATION_TIME = new Date(2024, 5, 15).getTime();
+
+  test('when a backfill of that month is already running and a rerun is requested, then the month is read again once after it finishes', async () => {
+    let resolveFirstFetch!: (count: number) => void;
+    const firstFetch = new Promise<number>((resolve) => {
+      resolveFirstFetch = resolve;
+    });
+    const fetchMonthSpy = jest
+      .spyOn(photoCloudBrowser, 'fetchMonth')
+      .mockReturnValueOnce(firstFetch)
+      .mockResolvedValue(0);
+    photoCloudBrowser.queueMonthBackfill('device-1', JUNE_2024_CREATION_TIME, 'test');
+
+    photoCloudBrowser.rerunMonthBackfillIfInFlight('device-1', JUNE_2024_CREATION_TIME, 'test');
+    photoCloudBrowser.rerunMonthBackfillIfInFlight('device-1', JUNE_2024_CREATION_TIME, 'test');
+    expect(fetchMonthSpy).toHaveBeenCalledTimes(1);
+
+    resolveFirstFetch(0);
+    await flushBackgroundBackfills();
+
+    expect(fetchMonthSpy).toHaveBeenCalledTimes(2);
+    fetchMonthSpy.mockRestore();
+  });
+
+  test('when no backfill of that month is running and a rerun is requested, then nothing is read', async () => {
+    const fetchMonthSpy = jest.spyOn(photoCloudBrowser, 'fetchMonth').mockResolvedValue(0);
+
+    photoCloudBrowser.rerunMonthBackfillIfInFlight('device-1', JUNE_2024_CREATION_TIME, 'test');
+    await flushBackgroundBackfills();
+
+    expect(fetchMonthSpy).not.toHaveBeenCalled();
+    fetchMonthSpy.mockRestore();
+  });
+});
+
 describe('PhotoCloudBrowser.deleteAssetSyncPreservingCloudVisibility', () => {
   test('when the cloud index has no entry for the backed-up photo, then a minimal cloud entry is created before the sync row is removed', async () => {
     mockPhotosLocalDB.getStatus.mockResolvedValueOnce(makeAssetSyncEntry());

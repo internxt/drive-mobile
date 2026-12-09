@@ -452,13 +452,11 @@ class PhotoCloudBrowserService {
    * @param context - Short label included in log lines to distinguish callers (e.g. "after upload").
    */
   queueMonthBackfill(deviceId: string, creationTimeMs: number | null, context: string): void {
-    if (!creationTimeMs) {
+    const monthBackfillKey = this.getMonthBackfillKey(deviceId, creationTimeMs);
+    if (!monthBackfillKey) {
       return;
     }
-    const date = new Date(creationTimeMs);
-    const year = date.getFullYear();
-    const month = date.getMonth() + 1;
-    const key = `${deviceId}:${year}:${month}`;
+    const { key, year, month } = monthBackfillKey;
 
     if (this.inFlightMonthBackfills.has(key)) {
       this.pendingMonthBackfillReruns.add(key);
@@ -502,6 +500,38 @@ class PhotoCloudBrowserService {
       });
 
     this.inFlightMonthBackfills.set(key, backfill);
+  }
+
+  /**
+   * Schedules one more read of the month containing `creationTimeMs` after the backfill already running
+   * for it. Does nothing when no backfill of that month is running.
+   */
+  rerunMonthBackfillIfInFlight(deviceId: string, creationTimeMs: number | null, context: string): void {
+    const monthBackfillKey = this.getMonthBackfillKey(deviceId, creationTimeMs);
+    if (!monthBackfillKey) {
+      return;
+    }
+    const { key, year, month } = monthBackfillKey;
+
+    if (this.inFlightMonthBackfills.has(key)) {
+      this.pendingMonthBackfillReruns.add(key);
+      logger.info(
+        `[CloudBrowser] Backfill ${context} — device=${deviceId} ${year}/${month} already in flight, scheduled a re-run after it`,
+      );
+    }
+  }
+
+  private getMonthBackfillKey(
+    deviceId: string,
+    creationTimeMs: number | null,
+  ): { key: string; year: number; month: number } | null {
+    if (!creationTimeMs) {
+      return null;
+    }
+    const date = new Date(creationTimeMs);
+    const year = date.getFullYear();
+    const month = date.getMonth() + 1;
+    return { key: `${deviceId}:${year}:${month}`, year, month };
   }
 
   /**
