@@ -676,8 +676,8 @@ describe('photosLocalDB cloud asset methods', () => {
     const [dbName, bulkStatement, paramsList] = mockSqlite.executeBulk.mock.calls[0];
     const [, singleStatement, singleParams] = mockSqlite.executeSql.mock.calls[0];
     expect(dbName).toBe('photos_sync.db');
-    expect(bulkStatement).toBe(cloudAssetTable.statements.upsert);
-    expect(singleStatement).toBe(bulkStatement);
+    expect(bulkStatement).toBe(cloudAssetTable.statements.upsertFromCloudListing);
+    expect(singleStatement).toBe(cloudAssetTable.statements.upsert);
     expect(paramsList).toHaveLength(2);
     expect(paramsList[0]).toEqual(singleParams);
     expect(paramsList[1][0]).toBe('remote-2');
@@ -951,12 +951,18 @@ describe('photosLocalDB cloud asset methods', () => {
     expect(params).toEqual(['/path/to/thumb.jpg', 'remote-1']);
   });
 
-  test('when a cloud asset is deleted, then its remote file id is passed to the database', async () => {
+  test('when a cloud asset is deleted, then the photos pointing to it are unpaired before the row is removed', async () => {
+    const executeSql = jest.fn();
+    mockSqlite.transaction.mockImplementation(async (_name, scope) => {
+      await scope({ executeSql });
+    });
+
     await photosLocalDB.deleteCloudAsset('remote-1');
 
-    expect(mockSqlite.executeSql).toHaveBeenCalledTimes(1);
-    const [, , params] = mockSqlite.executeSql.mock.calls[0];
-    expect(params).toEqual(['remote-1']);
+    expect(executeSql.mock.calls).toEqual([
+      [cloudAssetTable.statements.unpairPhotosOfDeletedVideo, ['remote-1']],
+      [cloudAssetTable.statements.delete, ['remote-1']],
+    ]);
   });
 
   test('when synced remote file ids are fetched, then the result is a set of all returned ids', async () => {

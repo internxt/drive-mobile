@@ -3,6 +3,8 @@ import assetSyncTable from './asset_sync';
 
 const TABLE_NAME = 'cloud_asset';
 
+const LIVE_PHOTO_ROLE = { photo: 'photo' } as const;
+
 const COLUMNS_KEPT_WHEN_INCOMING_IS_EMPTY = {
   fileId: 'file_id',
   thumbnailBucketId: 'thumbnail_bucket_id',
@@ -30,6 +32,9 @@ const keepStoredWhenIncomingIsEmpty = (key: keyof typeof COLUMNS_KEPT_WHEN_INCOM
   return `${column} = COALESCE(excluded.${column}, ${TABLE_NAME}.${column})`;
 };
 
+const keepStoredPairingWhenIncomingIsUnpaired = (column: string) =>
+  `${column} = CASE WHEN excluded.paired_remote_file_id IS NULL AND ${TABLE_NAME}.live_photo_role = '${LIVE_PHOTO_ROLE.photo}' THEN ${TABLE_NAME}.${column} ELSE excluded.${column} END`;
+
 const COLUMNS = `
   remote_file_id, device_id, folder_date, file_name, file_size, file_id,
   thumbnail_path, thumbnail_bucket_id, thumbnail_bucket_file, thumbnail_type, discovered_at,
@@ -38,6 +43,54 @@ const COLUMNS = `
   is_live_photo, live_photo_role, paired_remote_file_id,
   burst_role, burst_group_id, uploaded_at, is_favorite
 `;
+
+const PLAIN_PAIRING_ASSIGNMENTS = [
+  'is_live_photo          = excluded.is_live_photo',
+  'live_photo_role        = excluded.live_photo_role',
+  'paired_remote_file_id  = excluded.paired_remote_file_id',
+];
+
+const KEPT_PAIRING_ASSIGNMENTS = [
+  keepStoredPairingWhenIncomingIsUnpaired('is_live_photo'),
+  keepStoredPairingWhenIncomingIsUnpaired('live_photo_role'),
+  keepStoredPairingWhenIncomingIsUnpaired('paired_remote_file_id'),
+];
+
+const buildUpsertStatement = (pairingAssignments: string[]) => `
+    INSERT INTO ${TABLE_NAME} (${COLUMNS})
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(remote_file_id) DO UPDATE SET
+      device_id              = excluded.device_id,
+      folder_date            = excluded.folder_date,
+      file_name              = excluded.file_name,
+      file_size              = excluded.file_size,
+      ${keepStoredWhenIncomingIsEmpty('fileId')},
+      thumbnail_path         = CASE
+        WHEN excluded.thumbnail_bucket_file IS NOT NULL
+         AND ${TABLE_NAME}.thumbnail_bucket_file IS NOT excluded.thumbnail_bucket_file
+        THEN NULL
+        ELSE COALESCE(${TABLE_NAME}.thumbnail_path, excluded.thumbnail_path)
+      END,
+      ${keepStoredWhenIncomingIsEmpty('thumbnailBucketId')},
+      ${keepStoredWhenIncomingIsEmpty('thumbnailBucketFile')},
+      ${keepStoredWhenIncomingIsEmpty('thumbnailType')},
+      -- 0 = unconfirmed by a real listing; never regress an already-confirmed row back to it.
+      discovered_at          = CASE WHEN excluded.discovered_at = 0 THEN ${TABLE_NAME}.discovered_at ELSE excluded.discovered_at END,
+      ${keepStoredWhenIncomingIsEmpty('plainName')},
+      ${keepStoredWhenIncomingIsEmpty('extension')},
+      ${keepStoredWhenIncomingIsEmpty('bucket')},
+      ${keepStoredWhenIncomingIsEmpty('folderUuid')},
+      ${keepStoredWhenIncomingIsEmpty('creationTimeApi')},
+      ${keepStoredWhenIncomingIsEmpty('modificationTime')},
+      ${keepStoredWhenIncomingIsEmpty('updatedAt')},
+      ${keepStoredWhenIncomingIsEmpty('status')},
+      ${keepStoredWhenIncomingIsEmpty('encryptVersion')},
+      ${pairingAssignments.join(',\n      ')},
+      ${keepStoredWhenIncomingIsEmpty('burstRole')},
+      ${keepStoredWhenIncomingIsEmpty('burstGroupId')},
+      uploaded_at            = excluded.uploaded_at,
+      is_favorite            = excluded.is_favorite;
+  `;
 
 const statements = {
   createTable: `
@@ -78,43 +131,8 @@ const statements = {
   createIndexRole: `CREATE INDEX IF NOT EXISTS idx_cloud_asset_role ON ${TABLE_NAME}(live_photo_role);`,
   createIndexBurstGroup: `CREATE INDEX IF NOT EXISTS idx_cloud_asset_burst_group ON ${TABLE_NAME}(burst_group_id);`,
 
-  upsert: `
-    INSERT INTO ${TABLE_NAME} (${COLUMNS})
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(remote_file_id) DO UPDATE SET
-      device_id              = excluded.device_id,
-      folder_date            = excluded.folder_date,
-      file_name              = excluded.file_name,
-      file_size              = excluded.file_size,
-      ${keepStoredWhenIncomingIsEmpty('fileId')},
-      thumbnail_path         = CASE
-        WHEN excluded.thumbnail_bucket_file IS NOT NULL
-         AND ${TABLE_NAME}.thumbnail_bucket_file IS NOT excluded.thumbnail_bucket_file
-        THEN NULL
-        ELSE COALESCE(${TABLE_NAME}.thumbnail_path, excluded.thumbnail_path)
-      END,
-      ${keepStoredWhenIncomingIsEmpty('thumbnailBucketId')},
-      ${keepStoredWhenIncomingIsEmpty('thumbnailBucketFile')},
-      ${keepStoredWhenIncomingIsEmpty('thumbnailType')},
-      -- 0 = unconfirmed by a real listing; never regress an already-confirmed row back to it.
-      discovered_at          = CASE WHEN excluded.discovered_at = 0 THEN ${TABLE_NAME}.discovered_at ELSE excluded.discovered_at END,
-      ${keepStoredWhenIncomingIsEmpty('plainName')},
-      ${keepStoredWhenIncomingIsEmpty('extension')},
-      ${keepStoredWhenIncomingIsEmpty('bucket')},
-      ${keepStoredWhenIncomingIsEmpty('folderUuid')},
-      ${keepStoredWhenIncomingIsEmpty('creationTimeApi')},
-      ${keepStoredWhenIncomingIsEmpty('modificationTime')},
-      ${keepStoredWhenIncomingIsEmpty('updatedAt')},
-      ${keepStoredWhenIncomingIsEmpty('status')},
-      ${keepStoredWhenIncomingIsEmpty('encryptVersion')},
-      is_live_photo          = excluded.is_live_photo,
-      live_photo_role        = excluded.live_photo_role,
-      paired_remote_file_id  = excluded.paired_remote_file_id,
-      ${keepStoredWhenIncomingIsEmpty('burstRole')},
-      ${keepStoredWhenIncomingIsEmpty('burstGroupId')},
-      uploaded_at            = excluded.uploaded_at,
-      is_favorite            = excluded.is_favorite;
-  `,
+  upsert: buildUpsertStatement(PLAIN_PAIRING_ASSIGNMENTS),
+  upsertFromCloudListing: buildUpsertStatement(KEPT_PAIRING_ASSIGNMENTS),
 
   getAll: `
     SELECT ${COLUMNS}
@@ -192,6 +210,7 @@ const statements = {
     WHERE remote_file_id = ?;
   `,
 
+
   linkPairedVideoByAssetId: `
     UPDATE ${TABLE_NAME}
     SET is_live_photo = 1, live_photo_role = 'photo', paired_remote_file_id = ?
@@ -201,6 +220,7 @@ const statements = {
   `,
 
   delete: `DELETE FROM ${TABLE_NAME} WHERE remote_file_id = ?;`,
+  unpairPhotosOfDeletedVideo: `UPDATE ${TABLE_NAME} SET is_live_photo = 0, live_photo_role = NULL, paired_remote_file_id = NULL WHERE paired_remote_file_id = ? AND live_photo_role = '${LIVE_PHOTO_ROLE.photo}';`,
   deleteByDevice: `DELETE FROM ${TABLE_NAME} WHERE device_id = ?;`,
   getDistinctDeviceIds: `SELECT DISTINCT device_id FROM ${TABLE_NAME};`,
   reset: `DELETE FROM ${TABLE_NAME};`,

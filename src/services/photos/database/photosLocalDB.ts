@@ -809,7 +809,10 @@ class PhotosLocalDB {
     await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.upsert, this.buildCloudAssetUpsertParams(entry));
   }
 
-  /** Upserts cloud assets in bulk (see `SqliteService.executeBulk`). */
+  /**
+   * Upserts cloud assets in bulk (see `SqliteService.executeBulk`). Keeps the stored Live Photo pairing of a photo
+   * row when the incoming row has none.
+   */
   async upsertCloudAssets(entries: CloudAssetEntry[]): Promise<void> {
     this.ensureOpen();
     if (entries.length === 0) {
@@ -817,7 +820,7 @@ class PhotosLocalDB {
     }
     await sqliteService.executeBulk(
       DB_NAME,
-      cloudAssetTable.statements.upsert,
+      cloudAssetTable.statements.upsertFromCloudListing,
       entries.map((entry) => this.buildCloudAssetUpsertParams(entry)),
     );
   }
@@ -934,9 +937,13 @@ class PhotosLocalDB {
     ]);
   }
 
+  /** Unpairs the Live Photos pointing to the row, then deletes it, in one transaction. */
   async deleteCloudAsset(remoteFileId: string): Promise<void> {
     this.ensureOpen();
-    await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.delete, [remoteFileId]);
+    await sqliteService.transaction(DB_NAME, async (tx) => {
+      await tx.executeSql(cloudAssetTable.statements.unpairPhotosOfDeletedVideo, [remoteFileId]);
+      await tx.executeSql(cloudAssetTable.statements.delete, [remoteFileId]);
+    });
   }
 
   async resetCloudAssets(): Promise<void> {
