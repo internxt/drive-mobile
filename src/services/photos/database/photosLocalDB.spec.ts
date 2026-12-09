@@ -1524,25 +1524,50 @@ describe('photosLocalDB month and day folder tracking', () => {
     });
 
     test('when a retried video is uploaded, then only the video fields change and only if the photo is still backed up and still waiting for it', async () => {
+      const executeSql = jest.fn();
+      mockSqlite.transaction.mockImplementation(async (_name, scope) => {
+        await scope({ executeSql });
+      });
+
       await photosLocalDB.markPairedVideoSynced('asset-1', 'new-video-uuid');
 
-      const statement = normalize(mockSqlite.executeSql.mock.calls.at(-2)?.[1] as string);
+      const statement = normalize(executeSql.mock.calls[0][0] as string);
       expect(statement).toContain('paired_video_status = \'synced\'');
       expect(statement).toContain('paired_video_attempt_count = 0');
       expect(statement).toContain('WHERE asset_id = ? AND status = \'synced\' AND is_live_photo = 1');
       expect(statement).toContain('paired_video_status IN (\'error\', \'outdated\')');
       expect(statement).not.toContain('modification_time');
       expect(statement).not.toContain('synced_at');
-      expect(mockSqlite.executeSql.mock.calls.at(-2)?.[2]).toEqual(['new-video-uuid', 'asset-1']);
+      expect(executeSql.mock.calls[0][1]).toEqual(['new-video-uuid', 'asset-1']);
     });
 
-    test('when a retried video is uploaded, then the photo in the cloud index is paired with that video right after', async () => {
+    test('when a retried video is uploaded, then the photo in the cloud index is paired with that video in the same transaction', async () => {
+      const executeSql = jest.fn();
+      mockSqlite.transaction.mockImplementation(async (_name, scope) => {
+        await scope({ executeSql });
+      });
+
       await photosLocalDB.markPairedVideoSynced('asset-1', 'new-video-uuid');
 
-      const [syncCall, linkCall] = mockSqlite.executeSql.mock.calls.slice(-2);
-      expect(normalize(syncCall[1] as string)).toContain('paired_video_status = \'synced\'');
-      expect(normalize(linkCall[1] as string)).toContain('UPDATE cloud_asset SET is_live_photo = 1');
-      expect(linkCall[2]).toEqual(['new-video-uuid', 'asset-1', 'new-video-uuid']);
+      const [syncCall, linkCall] = executeSql.mock.calls;
+      expect(mockSqlite.transaction).toHaveBeenCalledTimes(1);
+      expect(normalize(syncCall[0] as string)).toContain('paired_video_status = \'synced\'');
+      expect(normalize(linkCall[0] as string)).toContain('UPDATE cloud_asset SET is_live_photo = 1');
+      expect(linkCall[1]).toEqual(['new-video-uuid', 'asset-1', 'new-video-uuid']);
+    });
+
+    test('when the cloud index update fails, then the error reaches the caller so the change to the sync status is rolled back', async () => {
+      const executeSql = jest.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('index failed'));
+      mockSqlite.transaction.mockImplementation(async (_name, scope) => {
+        await scope({ executeSql });
+      });
+
+      await expect(photosLocalDB.markPairedVideoSynced('asset-1', 'new-video-uuid')).rejects.toThrow('index failed');
+      expect(mockSqlite.executeSql).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining('paired_video_status'),
+        expect.anything(),
+      );
     });
 
     test('when a video retry fails, then one attempt is added to that Live Photo and the time of the attempt is saved', async () => {

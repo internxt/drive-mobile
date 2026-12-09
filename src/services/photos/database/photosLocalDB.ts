@@ -1039,15 +1039,14 @@ class PhotosLocalDB {
    * waiting for its video. Also pairs the photo's cloud index row with the video.
    */
   async markPairedVideoSynced(assetId: string, pairedVideoRemoteFileId: string): Promise<void> {
-    await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.markPairedVideoSynced, [
-      pairedVideoRemoteFileId,
-      assetId,
-    ]);
-    await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.linkPairedVideoByAssetId, [
-      pairedVideoRemoteFileId,
-      assetId,
-      pairedVideoRemoteFileId,
-    ]);
+    await sqliteService.transaction(DB_NAME, async (tx) => {
+      await tx.executeSql(assetSyncTable.statements.markPairedVideoSynced, [pairedVideoRemoteFileId, assetId]);
+      await tx.executeSql(cloudAssetTable.statements.linkPairedVideoByAssetId, [
+        pairedVideoRemoteFileId,
+        assetId,
+        pairedVideoRemoteFileId,
+      ]);
+    });
   }
 
   async addPairedVideoAttempt(assetId: string): Promise<void> {
