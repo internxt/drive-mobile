@@ -1054,6 +1054,36 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
     expect(mockPhotosLocalDB.deleteCloudAsset).toHaveBeenCalledWith('deleted-file-uuid');
   });
 
+  test('when a photo in the month changed after the sync started, then the month is remembered as read only up to the start of the sync', async () => {
+    const syncStartedAt = new Date('2024-07-01T10:00:00.500Z').getTime();
+    const dateNowSpy = jest.spyOn(Date, 'now').mockReturnValue(syncStartedAt);
+    mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
+    mockPhotosLocalDB.getMonthLastFullSyncAt.mockResolvedValue(null);
+    setupMonthFetch(makeFile('file-uuid', 'photo.jpg', undefined, { updatedAt: '2024-07-01T10:05:00.000Z' }));
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
+    dateNowSpy.mockRestore();
+
+    expect(mockPhotosLocalDB.markMonthFullySynced).toHaveBeenCalledWith(
+      expect.objectContaining({ lastServerUpdatedAt: new Date('2024-07-01T10:00:00.000Z').getTime() }),
+    );
+  });
+
+  test('when every photo in the month is older than the sync, then the month is remembered as read up to its newest photo', async () => {
+    const syncStartedAt = new Date('2024-07-01T10:00:00.500Z').getTime();
+    const dateNowSpy = jest.spyOn(Date, 'now').mockReturnValue(syncStartedAt);
+    mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
+    mockPhotosLocalDB.getMonthLastFullSyncAt.mockResolvedValue(null);
+    setupMonthFetch(makeFile('file-uuid', 'photo.jpg', undefined, { updatedAt: '2024-06-20T08:00:00.000Z' }));
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
+    dateNowSpy.mockRestore();
+
+    expect(mockPhotosLocalDB.markMonthFullySynced).toHaveBeenCalledWith(
+      expect.objectContaining({ lastServerUpdatedAt: new Date('2024-06-20T08:00:00.000Z').getTime() }),
+    );
+  });
+
   test('when removing the photos deleted in the cloud fails during a full month read, then the month is not recorded as read', async () => {
     mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
     mockPhotosLocalDB.getMonthLastFullSyncAt.mockResolvedValue(null);
