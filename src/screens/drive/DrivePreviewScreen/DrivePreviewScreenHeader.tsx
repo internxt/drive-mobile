@@ -13,6 +13,9 @@ export interface DrivePreviewScreenHeaderProps {
   subtitle: string;
 }
 export const DRIVE_PREVIEW_HEADER_HEIGHT = 64;
+const TITLE_LINE_HEIGHT = 20;
+const SUBTITLE_LINE_HEIGHT = 18;
+const SUBTITLE_TOP_SPACING = 2;
 export const DrivePreviewScreenHeader: React.FC<DrivePreviewScreenHeaderProps> = (props) => {
   const getColor = useGetColor();
   return (
@@ -30,11 +33,14 @@ export const DrivePreviewScreenHeader: React.FC<DrivePreviewScreenHeaderProps> =
           medium
           numberOfLines={1}
           className="text-center text-gray-100"
-          style={{ lineHeight: 16 }}
+          style={{ lineHeight: TITLE_LINE_HEIGHT }}
         >
           {props.title}
         </AppText>
-        <AppText className="text-center text-sm text-gray-60 mt-0" style={{ lineHeight: 16 }}>
+        <AppText
+          className="text-center text-sm text-gray-60"
+          style={{ lineHeight: SUBTITLE_LINE_HEIGHT, marginTop: SUBTITLE_TOP_SPACING }}
+        >
           {props.subtitle}
         </AppText>
       </View>
