@@ -9,6 +9,7 @@ import Animated, {
   SharedValue,
   useAnimatedStyle,
   useSharedValue,
+  ReduceMotion,
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
@@ -74,7 +75,13 @@ export const MailListSkeleton = (): JSX.Element => {
   const shimmerProgress = useSharedValue(0);
 
   useEffect(() => {
-    shimmerProgress.value = withRepeat(withTiming(1, { duration: SHIMMER_DURATION, easing: Easing.linear }), -1);
+    shimmerProgress.value = withRepeat(
+      withTiming(1, { duration: SHIMMER_DURATION, easing: Easing.linear, reduceMotion: ReduceMotion.Never }),
+      -1,
+      false,
+      undefined,
+      ReduceMotion.Never,
+    );
     return () => cancelAnimation(shimmerProgress);
   }, [shimmerProgress]);
 

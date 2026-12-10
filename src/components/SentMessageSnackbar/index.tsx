@@ -7,6 +7,7 @@ import Animated, {
   FadeOutDown,
   useAnimatedStyle,
   useSharedValue,
+  ReduceMotion,
   withTiming,
   ZoomIn,
 } from 'react-native-reanimated';
@@ -51,7 +52,11 @@ export const SentMessageSnackbar = (): JSX.Element | null => {
       return;
     }
     countdownProgress.value = 1;
-    countdownProgress.value = withTiming(0, { duration: NOTICE_DURATION, easing: Easing.linear });
+    countdownProgress.value = withTiming(0, {
+      duration: NOTICE_DURATION,
+      easing: Easing.linear,
+      reduceMotion: ReduceMotion.Never,
+    });
     const hideTimeout = setTimeout(() => dispatch(uiActions.hideSentMessageNotice()), NOTICE_DURATION);
     return () => clearTimeout(hideTimeout);
   }, [noticeRevision, countdownProgress, dispatch]);

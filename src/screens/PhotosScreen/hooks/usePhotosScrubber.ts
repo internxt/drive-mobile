@@ -4,6 +4,7 @@ import { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import {
   AnimatedRef,
   ReanimatedEvent,
+  ReduceMotion,
   SharedValue,
   useAnimatedReaction,
   useEvent,
@@ -25,6 +26,7 @@ const SCRUBBER_IDLE_HIDE_MS = 1500;
 const SCRUBBER_RELEASE_SETTLE_PX = 2;
 const SCRUBBER_RELEASE_TIMEOUT_MS = 400;
 const SCRUBBER_FADE_MS = 200;
+const SCRUBBER_FADE_CONFIG = { duration: SCRUBBER_FADE_MS, reduceMotion: ReduceMotion.Never };
 const SCRUBBER_RESCALE_MS = 250;
 const SCRUBBER_MIN_SCROLLABLE_SCREENS = 2;
 
@@ -145,14 +147,14 @@ export const getUserScrollingAfterEvent = (eventName: string, wasUserScrolling: 
 const showThenHideAfterIdle = () => {
   'worklet';
   return withSequence(
-    withTiming(1, { duration: SCRUBBER_FADE_MS }),
-    withDelay(SCRUBBER_IDLE_HIDE_MS, withTiming(0, { duration: SCRUBBER_FADE_MS })),
+    withTiming(1, SCRUBBER_FADE_CONFIG),
+    withDelay(SCRUBBER_IDLE_HIDE_MS, withTiming(0, SCRUBBER_FADE_CONFIG), ReduceMotion.Never),
   );
 };
 
 export const hideAfterIdle = () => {
   'worklet';
-  return withDelay(SCRUBBER_IDLE_HIDE_MS, withTiming(0, { duration: SCRUBBER_FADE_MS }));
+  return withDelay(SCRUBBER_IDLE_HIDE_MS, withTiming(0, SCRUBBER_FADE_CONFIG), ReduceMotion.Never);
 };
 
 interface ListScrollEventRegistration {
