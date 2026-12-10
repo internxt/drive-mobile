@@ -32,8 +32,16 @@ const DECRYPT_PROGRESS_WEIGHT = 0.05;
 const DOWNLOAD_PROGRESS_LINE_HEIGHT = 2;
 const DOWNLOADING_SCRIM_COLOR = 'rgba(24,24,27,0.25)';
 const DOWNLOADING_SPINNER_COLOR = '#FFFFFF';
+const INACTIVE_ICON_PAGE_HORIZONTAL_PADDING = 40;
 
 const styles = StyleSheet.create({
+  inactivePage: { flex: 1 },
+  inactiveIconPage: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: INACTIVE_ICON_PAGE_HORIZONTAL_PADDING,
+  },
   thumbnail: { width: '100%', height: '100%' },
   downloadingThumbnailContainer: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   downloadingThumbnailFrame: { justifyContent: 'center', alignItems: 'center' },
@@ -132,13 +140,13 @@ export const DrivePreviewPage = ({
   if (!pageDownload && !canShowWhileInactive) {
     if (downloadedThumbnail) {
       return (
-        <View className="flex-1" style={{ width: dimensions.width }}>
+        <View style={[styles.inactivePage, { width: dimensions.width }]}>
           <PreviewThumbnail thumbnail={downloadedThumbnail} />
         </View>
       );
     }
     return (
-      <View className="flex-1 items-center justify-center px-10" style={{ width: dimensions.width }}>
+      <View style={[styles.inactiveIconPage, { width: dimensions.width }]}>
         <FileIcon />
         <AppText
           className="mt-5 text-center text-xl"

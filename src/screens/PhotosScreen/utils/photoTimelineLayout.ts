@@ -1,3 +1,4 @@
+import { getDateFormatter } from './dateFormatters';
 import { GroupBoundary } from './photoTimelineGroups';
 
 export interface TimelineAnchor {
@@ -44,20 +45,23 @@ export const buildTimelineDateIndex = (boundaries: GroupBoundary[]): TimelineDat
 
   const yearAnchors: TimelineAnchor[] = [];
   const monthAnchors: TimelineAnchor[] = [];
-  let lastMonthLabel: string | null = null;
+  let lastMonthKey: string | null = null;
 
   for (let entryIndex = 0; entryIndex < datedBoundaries.length; entryIndex++) {
     const { boundary, year, month } = datedBoundaries[entryIndex];
-    const monthLabel = `${month} ${Number(year)}`;
+    const monthKey = `${month} ${Number(year)}`;
 
     const nextYear = datedBoundaries[entryIndex + 1]?.year ?? null;
     if (year !== nextYear) {
       yearAnchors.push({ startIndex: boundary.startIndex, label: `${Number(year)}` });
     }
 
-    if (monthLabel !== lastMonthLabel) {
-      monthAnchors.push({ startIndex: boundary.startIndex, label: monthLabel });
-      lastMonthLabel = monthLabel;
+    if (monthKey !== lastMonthKey) {
+      monthAnchors.push({
+        startIndex: boundary.startIndex,
+        label: getDateFormatter('monthYear').format(new Date(boundary.id)),
+      });
+      lastMonthKey = monthKey;
     }
   }
 
