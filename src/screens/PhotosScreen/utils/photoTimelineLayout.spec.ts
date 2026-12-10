@@ -1,3 +1,4 @@
+import strings from 'assets/lang/strings';
 import { GroupBoundary } from './photoTimelineGroups';
 import {
   buildTimelineDateIndex,
@@ -81,6 +82,22 @@ describe('building the year and month anchors of the timeline', () => {
       daysNewestFirst.map((day) => day.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })),
     );
     expect(yearAnchors).toEqual([{ startIndex: 33, label: '2025' }]);
+  });
+
+  test('when the app is in Spanish, then the scrubber shows Spanish month names', () => {
+    const day = new Date(2025, 11, 20);
+    const boundaries = [makeBoundary({ startIndex: 0, id: day.toDateString() })];
+    const monthYearOptions: Intl.DateTimeFormatOptions = { month: 'short', year: 'numeric' };
+
+    strings.setLanguage('es');
+    try {
+      const { monthAnchors } = buildTimelineDateIndex(boundaries);
+
+      expect(monthAnchors[0].label).toBe(new Intl.DateTimeFormat('es', monthYearOptions).format(day));
+      expect(monthAnchors[0].label).not.toBe(new Intl.DateTimeFormat('en', monthYearOptions).format(day));
+    } finally {
+      strings.setLanguage('en');
+    }
   });
 
   test('when the timeline is empty, then no anchors are produced', () => {

@@ -43,6 +43,7 @@ export const useAndroidShareIntent = (
     if (Platform.OS !== 'android') return;
     const subscription = DeviceEventEmitter.addListener('ShareIntentReceived', (files: SharedFile[]) => {
       if (files?.length) {
+        setFilesWaitingForSignIn(null);
         navigationContainerRef?.navigate('AndroidShare', { files });
       }
     });

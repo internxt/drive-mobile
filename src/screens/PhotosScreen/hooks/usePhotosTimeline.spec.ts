@@ -1,4 +1,5 @@
 import { renderHook } from '@testing-library/react-native';
+import strings from 'assets/lang/strings';
 import { useAppSelector } from 'src/store/hooks';
 import { CloudPhotoItem } from '../types';
 import { useCloudAssets } from './useCloudAssets';
@@ -33,6 +34,8 @@ const photosState = {
   assetUploadErroredCount: 0,
 };
 
+const appState = { language: 'en' };
+
 // Only the fields read by assetToPhotoItem/groupAssetsByDate are needed here.
 const localAsset = {
   id: 'local-1',
@@ -60,8 +63,9 @@ const cloudItem: CloudPhotoItem = {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockUseAppSelector.mockImplementation((selector: (s: { photos: typeof photosState }) => unknown) =>
-    selector({ photos: photosState }),
+  mockUseAppSelector.mockImplementation(
+    (selector: (s: { photos: typeof photosState; app: typeof appState }) => unknown) =>
+      selector({ photos: photosState, app: appState }),
   );
   mockUseLocalAssets.mockReturnValue({
     assets: [localAsset],
@@ -185,14 +189,39 @@ describe('usePhotosTimeline', () => {
     const previousInputs = result.current.syncStatusInputs;
 
     const uploadingState = { ...photosState, syncStatus: 'uploading', sessionTotalAssets: 5, sessionUploadedAssets: 2 };
-    mockUseAppSelector.mockImplementation((selector: (s: { photos: typeof photosState }) => unknown) =>
-      selector({ photos: uploadingState }),
+    mockUseAppSelector.mockImplementation(
+      (selector: (s: { photos: typeof photosState; app: typeof appState }) => unknown) =>
+        selector({ photos: uploadingState, app: appState }),
     );
     rerender({});
 
     expect(result.current.timelineDateGroups).toBe(previousGroups);
     expect(result.current.syncStatusInputs).not.toBe(previousInputs);
     expect(result.current.syncStatusInputs).toMatchObject({ remainingCount: 3, backupProgress: 0.4 });
+  });
+
+  test('when the app language changes, then the day headers are shown in the new language', () => {
+    const todayAsset = { ...(localAsset as object), creationTime: Date.now() } as never;
+    mockUseLocalAssets.mockReturnValue({ ...mockUseLocalAssets(), assets: [todayAsset] });
+    let language = 'en';
+    mockUseAppSelector.mockImplementation((selector: (s: unknown) => unknown) =>
+      selector({ photos: photosState, app: { language } }),
+    );
+    strings.setLanguage('en');
+    const { result, rerender } = renderHook(() => usePhotosTimeline(null));
+    const getTodayLabel = () =>
+      result.current.timelineDateGroups.find((entry) => entry.group.photos.some((photo) => photo.id === 'local-1'))
+        ?.group.label;
+    const englishLabel = getTodayLabel();
+
+    language = 'es';
+    strings.setLanguage('es');
+    rerender({});
+    const spanishLabel = getTodayLabel();
+    strings.setLanguage('en');
+
+    expect(englishLabel).toBe('Today');
+    expect(spanishLabel).toBe('Hoy');
   });
 
   test('when nothing changes between two renders, then the timeline groups keep the same reference', () => {

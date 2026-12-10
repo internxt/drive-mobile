@@ -3,7 +3,11 @@ import { driveFileService } from '@internxt-mobile/services/drive/file';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { photosLocalDB } from 'src/services/photos/database/photosLocalDB';
 import { useAppSelector } from 'src/store/hooks';
+import { cloudThumbnailQueue } from 'src/services/photos/cloudThumbnailQueue';
+import { ThumbnailRequestCancelledError } from 'src/services/photos/errors';
 import { CloudPhotoItem } from '../types';
+
+export const THUMBNAIL_REQUEST_SETTLE_MS = 200;
 
 export const useCloudThumbnail = (item: CloudPhotoItem): { uri: string | null; onImageError: () => void } => {
   const [localPath, setLocalPath] = useState<string | null>(item.thumbnailPath);
@@ -49,10 +53,11 @@ export const useCloudThumbnail = (item: CloudPhotoItem): { uri: string | null; o
     }
 
     let cancelled = false;
+    let cancelRequest: (() => void) | undefined;
 
     const fetchThumbnail = async () => {
-      try {
-        const result = await driveFileService.getThumbnail(
+      const request = cloudThumbnailQueue.enqueue(() =>
+        driveFileService.getThumbnail(
           {
             bucketId: thumbnailBucketId,
             bucketFile: thumbnailBucketFile,
@@ -61,21 +66,30 @@ export const useCloudThumbnail = (item: CloudPhotoItem): { uri: string | null; o
             type: item.thumbnailType ?? 'jpg',
           },
           currentUser,
-        );
+        ),
+      );
+      cancelRequest = request.cancel;
+      try {
+        const result = await request.promise;
         if (cancelled) {
           return;
         }
         setLocalPath(result.uri);
         photosLocalDB.setCloudThumbnailPath(item.id, result.uri);
       } catch (error) {
+        if (error instanceof ThumbnailRequestCancelledError) {
+          return;
+        }
         logger.error(`[useCloudThumbnail] Failed to fetch thumbnail for cloud photo ${item.id}: ${error}`);
       }
     };
 
-    fetchThumbnail();
+    const settleTimer = setTimeout(fetchThumbnail, THUMBNAIL_REQUEST_SETTLE_MS);
 
     return () => {
       cancelled = true;
+      clearTimeout(settleTimer);
+      cancelRequest?.();
     };
   }, [item.id, item.thumbnailPath, retryCount]);
 
