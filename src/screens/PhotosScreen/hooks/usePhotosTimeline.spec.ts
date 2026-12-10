@@ -71,7 +71,6 @@ beforeEach(() => {
     assets: [localAsset],
     isLoading: false,
     hasLoadedLocalAssetsOnce: true,
-    hasLoadedAllLocalAssets: true,
     syncedIds: new Set(),
     burstRepresentativeIdSet: new Set(),
     incompleteUploadBurstIdSet: new Set(),
@@ -144,7 +143,7 @@ describe('usePhotosTimeline', () => {
     const allIds = result.current.timelineDateGroups.flatMap((entry) => entry.group.photos.map((photo) => photo.id));
     expect(allIds).toEqual(['cloud-1']);
   });
-  test('when more local pages are still loading, then cloud photos from the oldest loaded day or before wait', () => {
+  test('when more local pages are still loading, then all cloud photos already appear in the timeline', () => {
     const olderCloudItem: CloudPhotoItem = {
       ...cloudItem,
       id: 'cloud-older',
@@ -157,7 +156,7 @@ describe('usePhotosTimeline', () => {
     };
     mockUseLocalAssets.mockReturnValue({
       ...mockUseLocalAssets(),
-      hasLoadedAllLocalAssets: false,
+      isLoading: true,
     });
     mockUseCloudAssets.mockReturnValue({
       cloudItems: [newerCloudItem, cloudItem, olderCloudItem],
@@ -167,9 +166,7 @@ describe('usePhotosTimeline', () => {
     const { result } = renderHook(() => usePhotosTimeline(null));
 
     const allIds = result.current.timelineDateGroups.flatMap((entry) => entry.group.photos.map((photo) => photo.id));
-    expect(allIds).toEqual(expect.arrayContaining(['local-1', 'cloud-newer']));
-    expect(allIds).not.toContain('cloud-1');
-    expect(allIds).not.toContain('cloud-older');
+    expect(allIds).toEqual(expect.arrayContaining(['local-1', 'cloud-newer', 'cloud-1', 'cloud-older']));
   });
 
   test('when every local page has loaded, then older cloud photos are shown too', () => {
