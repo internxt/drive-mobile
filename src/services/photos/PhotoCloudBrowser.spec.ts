@@ -1011,7 +1011,10 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [m1, m2, m3] } as never)
       .mockResolvedValue({ folders: [] } as never);
 
-    await photoCloudBrowser.syncAllHistory({ isCancelled: () => true, currentDeviceId: undefined });
+    await photoCloudBrowser.syncAllHistory({
+      isCancelled: jest.fn().mockReturnValueOnce(false).mockReturnValue(true),
+      currentDeviceId: undefined,
+    });
 
     expect(mockPhotosLocalDB.getMonthLastFullSyncAt).not.toHaveBeenCalled();
     expect(mockPhotosLocalDB.upsertCloudAssets).not.toHaveBeenCalled();
@@ -1156,7 +1159,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
     expect(cleanupOrder).toBeLessThan(recordedOrder);
   });
 
-  test('when a full month read finds a photo outside the month\'s day folders, then the month is neither cleaned up nor recorded as read', async () => {
+  test("when a full month read finds a photo outside the month's day folders, then the month is neither cleaned up nor recorded as read", async () => {
     const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
     mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
     mockPhotosLocalDB.getMonthLastFullSyncAt.mockResolvedValue(null);
@@ -1414,7 +1417,10 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
     mockPhotosLocalDB.getCloudAssetMonthsByDevice.mockResolvedValue([{ year: 2024, month: 6 }]);
     mockFolderService.getFolderFolders.mockResolvedValueOnce({ folders: [] } as never);
 
-    await photoCloudBrowser.syncAllHistory({ currentDeviceId: 'd1-uuid', isCancelled: () => true });
+    await photoCloudBrowser.syncAllHistory({
+      currentDeviceId: 'd1-uuid',
+      isCancelled: jest.fn().mockReturnValueOnce(false).mockReturnValue(true),
+    });
 
     expect(mockPhotosLocalDB.resetSyncedToPending).not.toHaveBeenCalled();
     expect(mockPhotosLocalDB.markCloudDeleted).not.toHaveBeenCalled();
@@ -1584,6 +1590,12 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
 
     expect(mockFolderService.getFolderFolders).not.toHaveBeenCalled();
     expect(mockPhotosLocalDB.resetSyncedToPending).not.toHaveBeenCalled();
+  });
+
+  test('when photos are turned off before the full history sync starts, then the device list is not requested', async () => {
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: 'd1-uuid', isCancelled: () => true });
+
+    expect(mockDeviceService.listDevicesWithFallback).not.toHaveBeenCalled();
   });
 });
 
@@ -2221,6 +2233,13 @@ describe('PhotoCloudBrowser delta sync', () => {
     await photoCloudBrowser.syncDeltaChanges({ currentDeviceId: 'd1-uuid', skipMonthsCheckedSince: Date.now() - 1000 });
 
     expect(mockFolderService.getFolderDeltaChanges).toHaveBeenCalledTimes(1);
+  });
+
+  test('when photos are turned off before the recent-changes check starts, then the device list is not requested', async () => {
+    await photoCloudBrowser.syncDeltaChanges({ currentDeviceId: 'd1-uuid', isCancelled: () => true });
+
+    expect(mockDeviceService.listDevicesWithFallback).not.toHaveBeenCalled();
+    expect(mockFolderService.getFolderDeltaChanges).not.toHaveBeenCalled();
   });
 
   test('when no time is given, then a recent month checked moments ago is still checked', async () => {
