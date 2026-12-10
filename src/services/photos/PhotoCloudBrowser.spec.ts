@@ -1865,6 +1865,39 @@ describe('PhotoCloudBrowser delta sync', () => {
     ]);
   });
 
+  test('when writing the delta fails and the same delta comes back with the video already stored, then the photo is still relinked', async () => {
+    const storedPhoto = makeStoredAsset('photo-uuid', 'IMG_0042');
+    const videoDelta = {
+      files: [makeDeltaFile('video-uuid', 'IMG_0042.livephoto', { type: 'mov' })],
+      nextCursor: null,
+    };
+    setupDeltaMonth();
+    mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([storedPhoto]);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce(videoDelta);
+    mockPhotosLocalDB.linkPhotosToPairedVideos.mockRejectedValueOnce(new Error('write failed'));
+
+    await expect(photoCloudBrowser.syncMonthChanges(thisMonth)).rejects.toThrow('write failed');
+
+    const [[firstWrittenEntries]] = mockPhotosLocalDB.upsertCloudAssets.mock.calls.slice(-1);
+    const storedVideo = { ...firstWrittenEntries[0], discoveredAt: 1 };
+    mockPhotosLocalDB.upsertCloudAssets.mockClear();
+    mockPhotosLocalDB.linkPhotosToPairedVideos.mockClear();
+    setupDeltaMonth();
+    mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([storedPhoto, storedVideo]);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce(videoDelta);
+
+    await photoCloudBrowser.syncMonthChanges(thisMonth);
+
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith([]);
+    expect(mockPhotosLocalDB.linkPhotosToPairedVideos).toHaveBeenCalledWith([
+      expect.objectContaining({
+        remoteFileId: 'video-uuid',
+        livePhotoRole: 'paired_video',
+        pairedRemoteFileId: 'photo-uuid',
+      }),
+    ]);
+  });
+
   test('when a burst member arrives and its representative is already stored from an earlier cycle, then it joins that group', async () => {
     setupDeltaMonth();
     mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([makeStoredAsset('rep-uuid', 'IMG_0042')]);
