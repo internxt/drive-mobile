@@ -3,13 +3,15 @@ import { EncryptionVersion } from '@internxt/sdk/dist/drive/storage/types';
 import AppError from '@internxt/sdk/dist/shared/types/errors';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { AbortError } from 'src/network/errors';
+import { HTTP_QUOTA_EXCEEDED } from 'src/services/common/httpStatusCodes';
 import { uploadFile } from 'src/network/upload';
 import asyncStorageService from 'src/services/AsyncStorageService';
 import { isThumbnailSupported } from 'src/services/common/media/thumbnail.constants';
 import { generateThumbnail } from 'src/services/common/media/thumbnail.generation';
 import { uploadService } from 'src/services/common/network/upload/upload.service';
 import { photoBackupFolders } from './PhotoBackupFolders';
-import { PhotoUploadService } from './PhotoUploadService';
+import { exportLivePhotoComponents } from './LivePhotoNativeModule';
+import { PhotoUploadService, uploadCurrentPairedVideo } from './PhotoUploadService';
 
 jest.mock('expo-media-library/legacy', () => ({
   getAssetInfoAsync: jest.fn(),
@@ -68,6 +70,10 @@ jest.mock('./PhotoBackupFolders', () => ({
   },
 }));
 
+jest.mock('./LivePhotoNativeModule', () => ({
+  exportLivePhotoComponents: jest.fn(),
+}));
+
 jest.mock('./database/photosLocalDB', () => ({
   photosLocalDB: {
     getStatus: jest.fn().mockResolvedValue(null),
@@ -86,6 +92,7 @@ const mockCreateFileEntry = uploadService.createFileEntry as jest.Mock;
 const mockReplaceFileEntry = uploadService.replaceFileEntry as jest.Mock;
 const mockCreateThumbnailEntry = uploadService.createThumbnailEntry as jest.Mock;
 const mockGetOrCreateFolder = photoBackupFolders.getOrCreateFolderForDate as jest.Mock;
+const mockExportLivePhotoComponents = exportLivePhotoComponents as jest.Mock;
 
 const DEVICE_ID = 'device-123';
 const PHOTOS_BUCKET = 'photos-bucket-456';
@@ -118,7 +125,7 @@ beforeEach(() => {
   mockUploadFile.mockResolvedValueOnce('bucket-file-id').mockResolvedValueOnce('thumb-bucket-file-id');
 
   mockCheckFileExistence.mockResolvedValue({ existentFiles: [] });
-  mockCreateFileEntry.mockResolvedValue({ uuid: 'drive-file-uuid' });
+  mockCreateFileEntry.mockResolvedValue({ uuid: 'drive-file-uuid', createdAt: '2024-06-15T12:30:00.000Z' });
   mockReplaceFileEntry.mockResolvedValue(undefined);
 
   mockIsThumbnailSupported.mockReturnValue(true);
@@ -156,6 +163,19 @@ describe('PhotoUploadService.upload', () => {
     expect(result.photoUuid).toBe('drive-file-uuid');
   });
 
+  test('when uploading a supported image, then the thumbnail ref and content fileId/bucket already computed are returned so the caller can skip a Drive fetch', async () => {
+    const result = await PhotoUploadService.upload(makeAsset(), DEVICE_ID, PHOTOS_BUCKET);
+
+    expect(result.thumbnail).toEqual({
+      bucketId: PHOTOS_BUCKET,
+      bucketFile: 'thumb-bucket-file-id',
+      type: 'JPEG',
+      localPath: undefined,
+    });
+    expect(result.contentFileId).toBe('bucket-file-id');
+    expect(result.bucketId).toBe(PHOTOS_BUCKET);
+  });
+
   test('when the photo already exists in Drive, then its existing uuid is returned without uploading again', async () => {
     mockCheckFileExistence.mockResolvedValue({ existentFiles: [{ uuid: 'existing-uuid' }] });
 
@@ -164,6 +184,15 @@ describe('PhotoUploadService.upload', () => {
     expect(result.photoUuid).toBe('existing-uuid');
     expect(mockUploadFile).not.toHaveBeenCalled();
     expect(mockCreateFileEntry).not.toHaveBeenCalled();
+  });
+
+  test('when the photo already exists in Drive, then no thumbnail/content refs are returned — the caller falls back to a fetch-based backfill', async () => {
+    mockCheckFileExistence.mockResolvedValue({ existentFiles: [{ uuid: 'existing-uuid' }] });
+
+    const result = await PhotoUploadService.upload(makeAsset(), DEVICE_ID, PHOTOS_BUCKET);
+
+    expect(result.thumbnail).toBeUndefined();
+    expect(result.contentFileId).toBeUndefined();
   });
 
   test('when the network layer throws an abort error, then the abort error propagates with its name intact and is not wrapped', async () => {
@@ -181,6 +210,15 @@ describe('PhotoUploadService.upload', () => {
       'Bucket upload failed',
     );
     expect(mockCreateFileEntry).not.toHaveBeenCalled();
+  });
+
+  test('when the bucket rejects the upload because the storage is full, then the error keeps that status so the backup can pause', async () => {
+    mockUploadFile.mockReset().mockRejectedValueOnce(new AppError('Max space used', HTTP_QUOTA_EXCEEDED));
+
+    await expect(PhotoUploadService.upload(makeAsset(), DEVICE_ID, PHOTOS_BUCKET)).rejects.toMatchObject({
+      message: expect.stringContaining('Bucket upload failed'),
+      status: HTTP_QUOTA_EXCEEDED,
+    });
   });
 
   test('when the asset extension is not supported for thumbnails, then no thumbnail is created and the upload still succeeds', async () => {
@@ -240,6 +278,18 @@ describe('PhotoUploadService.upload', () => {
     expect(result.photoUuid).toBe('recovered-uuid');
   });
 
+  test('when a photo with its name appears in Drive while the photo is being uploaded, then the uploaded content is not recorded as its content', async () => {
+    mockCheckFileExistence
+      .mockResolvedValueOnce({ existentFiles: [] })
+      .mockResolvedValueOnce({ existentFiles: [{ uuid: 'recovered-uuid' }] });
+    mockCreateFileEntry.mockRejectedValueOnce({ status: 409 });
+    mockUploadFile.mockReset().mockResolvedValueOnce('bucket-file-id');
+
+    const result = await PhotoUploadService.upload(makeAsset(), DEVICE_ID, PHOTOS_BUCKET);
+
+    expect(result.contentFileId).toBeUndefined();
+  });
+
   test('when createFileEntry returns a 409 conflict and checkFileExistence finds nothing, then the original error is rethrown', async () => {
     mockCheckFileExistence.mockResolvedValueOnce({ existentFiles: [] }).mockResolvedValueOnce({ existentFiles: [] });
     mockCreateFileEntry.mockRejectedValueOnce({ status: 409 });
@@ -281,6 +331,27 @@ describe('PhotoUploadService.replace', () => {
     expect(result.photoUuid).toBe('existing-remote-id');
   });
 
+  test('when replacing an asset, then the new thumbnail ref and content fileId/bucket are returned so the caller can write a complete cloud_asset row without a fetch', async () => {
+    const result = await PhotoUploadService.replace(makeAsset(), 'existing-remote-id', DEVICE_ID, PHOTOS_BUCKET);
+
+    expect(result.thumbnail).toEqual({
+      bucketId: PHOTOS_BUCKET,
+      bucketFile: 'thumb-bucket-file-id',
+      type: 'JPEG',
+      localPath: undefined,
+    });
+    expect(result.contentFileId).toBe('bucket-file-id');
+    expect(result.bucketId).toBe(PHOTOS_BUCKET);
+  });
+
+  test('when the bucket rejects a replace because the storage is full, then the error keeps that status so the backup can pause', async () => {
+    mockUploadFile.mockReset().mockRejectedValueOnce(new AppError('Max space used', HTTP_QUOTA_EXCEEDED));
+
+    await expect(
+      PhotoUploadService.replace(makeAsset(), 'existing-remote-id', DEVICE_ID, PHOTOS_BUCKET),
+    ).rejects.toMatchObject({ status: HTTP_QUOTA_EXCEEDED });
+  });
+
   test('when thumbnail generation fails during a replace, then the replace still returns the existing remote file id', async () => {
     mockGenerateThumbnail.mockRejectedValue(new Error('codec error'));
     mockUploadFile.mockReset().mockResolvedValueOnce('bucket-file-id');
@@ -300,6 +371,23 @@ describe('PhotoUploadService.replace', () => {
     expect(result.photoUuid).toBe('new-drive-uuid');
   });
 
+  test('when the replaced photo is gone from Drive and a photo with its name is already there, then that photo gets the new content', async () => {
+    mockReplaceFileEntry
+      .mockRejectedValueOnce(new AppError('file can not be replaced', 400))
+      .mockResolvedValueOnce(undefined);
+    mockCreateFileEntry.mockRejectedValueOnce({ status: 409 });
+    mockCheckFileExistence.mockResolvedValueOnce({ existentFiles: [{ uuid: 'same-name-uuid' }] });
+    mockUploadFile.mockReset().mockResolvedValueOnce('bucket-file-id');
+
+    const result = await PhotoUploadService.replace(makeAsset(), 'deleted-remote-id', DEVICE_ID, PHOTOS_BUCKET);
+
+    expect(mockReplaceFileEntry).toHaveBeenLastCalledWith(
+      'same-name-uuid',
+      expect.objectContaining({ fileId: 'bucket-file-id' }),
+    );
+    expect(result.photoUuid).toBe('same-name-uuid');
+  });
+
   test('when the server rejects the replace with a 400 and a new entry is created, then the thumbnail is registered against the new file uuid', async () => {
     mockReplaceFileEntry.mockRejectedValue(new AppError('file can not be replaced', 400));
     mockCreateFileEntry.mockResolvedValue({ uuid: 'new-drive-uuid' });
@@ -307,6 +395,21 @@ describe('PhotoUploadService.replace', () => {
     await PhotoUploadService.replace(makeAsset(), 'deleted-remote-id', DEVICE_ID, PHOTOS_BUCKET);
 
     expect(mockCreateThumbnailEntry).toHaveBeenCalledWith(expect.objectContaining({ fileUuid: 'new-drive-uuid' }));
+  });
+
+  test('when an existing entry is replaced in place, then no day folder is reported so the stored one is kept', async () => {
+    const result = await PhotoUploadService.replace(makeAsset(), 'existing-remote-id', DEVICE_ID, PHOTOS_BUCKET);
+
+    expect(result.folderUuid).toBeUndefined();
+  });
+
+  test('when the server rejects the replace with a 400 and a new entry is created, then the day folder it was created in is reported', async () => {
+    mockReplaceFileEntry.mockRejectedValue(new AppError('file can not be replaced', 400));
+    mockCreateFileEntry.mockResolvedValue({ uuid: 'new-drive-uuid' });
+
+    const result = await PhotoUploadService.replace(makeAsset(), 'deleted-remote-id', DEVICE_ID, PHOTOS_BUCKET);
+
+    expect(result.folderUuid).toBe('folder-uuid');
   });
 
   test('when the server rejects the replace with a non-400 error, then the error is propagated without creating a new entry', async () => {
@@ -358,5 +461,219 @@ describe('PhotoUploadService.replace', () => {
       'existing-remote-id',
       expect.objectContaining({ fileId: 'bucket-file-id' }),
     );
+  });
+});
+
+describe('PhotoUploadService.upload of a Live Photo', () => {
+  const makeLivePhotoAsset = () =>
+    makeAsset({ filename: 'IMG_0001.HEIC', mediaSubtypes: ['livePhoto'] } as Partial<MediaLibrary.Asset>);
+
+  beforeEach(() => {
+    mockExportLivePhotoComponents.mockResolvedValue({
+      photo: { uri: 'file:///tmp/photo.heic', size: 2_000_000, fileName: 'IMG_0001.HEIC' },
+      video: { uri: 'file:///tmp/video.mov', size: 3_000_000, fileName: 'IMG_0001.MOV' },
+    });
+  });
+
+  test('when a Live Photo is uploaded for the first time, then the content file id of its photo is returned so the caller can skip a Drive fetch', async () => {
+    const result = await PhotoUploadService.upload(makeLivePhotoAsset(), DEVICE_ID, PHOTOS_BUCKET);
+
+    expect(result.contentFileId).toBe('bucket-file-id');
+    expect(result.bucketId).toBe(PHOTOS_BUCKET);
+  });
+
+  test('when the photo of a Live Photo already exists in Drive, then no content file id is returned', async () => {
+    mockCheckFileExistence.mockResolvedValue({ existentFiles: [{ uuid: 'existing-uuid' }] });
+
+    const result = await PhotoUploadService.upload(makeLivePhotoAsset(), DEVICE_ID, PHOTOS_BUCKET);
+
+    expect(result.photoUuid).toBe('existing-uuid');
+    expect(result.contentFileId).toBeUndefined();
+  });
+
+  test('when the bucket rejects the photo of a Live Photo because the storage is full, then the error keeps that status so the backup can pause', async () => {
+    mockUploadFile.mockReset().mockRejectedValueOnce(new AppError('Max space used', HTTP_QUOTA_EXCEEDED));
+
+    await expect(PhotoUploadService.upload(makeLivePhotoAsset(), DEVICE_ID, PHOTOS_BUCKET)).rejects.toMatchObject({
+      status: HTTP_QUOTA_EXCEEDED,
+    });
+  });
+});
+
+describe('PhotoUploadService.replace of a Live Photo', () => {
+  const makeLivePhotoAsset = () =>
+    makeAsset({ filename: 'IMG_0001.HEIC', mediaSubtypes: ['livePhoto'] } as Partial<MediaLibrary.Asset>);
+
+  beforeEach(() => {
+    mockExportLivePhotoComponents.mockResolvedValue({
+      photo: { uri: 'file:///tmp/photo.heic', size: 2_000_000, fileName: 'FullSizeRender.heic' },
+      video: { uri: 'file:///tmp/video.mov', size: 3_000_000, fileName: 'FullSizeRender.mov' },
+    });
+    mockUploadFile
+      .mockReset()
+      .mockResolvedValueOnce('photo-bucket-file-id')
+      .mockResolvedValueOnce('thumb-bucket-file-id')
+      .mockResolvedValueOnce('video-bucket-file-id');
+  });
+
+  test('when an edited Live Photo that already has its video in Drive is replaced, then the content of both files is swapped in place', async () => {
+    const result = await PhotoUploadService.replace(makeLivePhotoAsset(), 'photo-remote-id', DEVICE_ID, PHOTOS_BUCKET, {
+      existingPairedVideoRemoteFileId: 'video-remote-id',
+    });
+
+    expect(mockReplaceFileEntry).toHaveBeenCalledWith('photo-remote-id', {
+      fileId: 'photo-bucket-file-id',
+      size: 2_000_000,
+    });
+    expect(mockReplaceFileEntry).toHaveBeenCalledWith('video-remote-id', {
+      fileId: 'video-bucket-file-id',
+      size: 2_000_000,
+    });
+    expect(mockCheckFileExistence).not.toHaveBeenCalled();
+    expect(result.photoUuid).toBe('photo-remote-id');
+    expect(result.pairedVideoUuid).toBe('video-remote-id');
+  });
+
+  test('when the video of an edited Live Photo is replaced, then only the photo gets a new thumbnail', async () => {
+    await PhotoUploadService.replace(makeLivePhotoAsset(), 'photo-remote-id', DEVICE_ID, PHOTOS_BUCKET, {
+      existingPairedVideoRemoteFileId: 'video-remote-id',
+    });
+
+    expect(mockCreateThumbnailEntry).toHaveBeenCalledTimes(1);
+    expect(mockCreateThumbnailEntry).toHaveBeenCalledWith(expect.objectContaining({ fileUuid: 'photo-remote-id' }));
+  });
+
+  test('when an edited Live Photo without a video in Drive is replaced, then its video is uploaded as a new file', async () => {
+    mockCreateFileEntry.mockResolvedValue({ uuid: 'new-video-uuid' });
+
+    const result = await PhotoUploadService.replace(makeLivePhotoAsset(), 'photo-remote-id', DEVICE_ID, PHOTOS_BUCKET);
+
+    expect(mockReplaceFileEntry).toHaveBeenCalledTimes(1);
+    expect(mockCreateFileEntry).toHaveBeenCalledWith(expect.objectContaining({ fileId: 'video-bucket-file-id' }));
+    expect(result.pairedVideoUuid).toBe('new-video-uuid');
+  });
+
+  test('when replacing the video of an edited Live Photo fails, then the photo is still replaced and no video is returned', async () => {
+    mockReplaceFileEntry
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new AppError('internal server error', 500));
+
+    const result = await PhotoUploadService.replace(makeLivePhotoAsset(), 'photo-remote-id', DEVICE_ID, PHOTOS_BUCKET, {
+      existingPairedVideoRemoteFileId: 'video-remote-id',
+    });
+
+    expect(result.photoUuid).toBe('photo-remote-id');
+    expect(result.pairedVideoUuid).toBeUndefined();
+  });
+
+  test('when the video of an edited Live Photo was trashed in Drive, then a new video entry is created and returned', async () => {
+    mockReplaceFileEntry
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new AppError('file can not be replaced', 400));
+    mockCreateFileEntry.mockResolvedValue({ uuid: 'new-video-uuid' });
+
+    const result = await PhotoUploadService.replace(makeLivePhotoAsset(), 'photo-remote-id', DEVICE_ID, PHOTOS_BUCKET, {
+      existingPairedVideoRemoteFileId: 'trashed-video-id',
+    });
+
+    expect(mockCreateFileEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ fileId: 'video-bucket-file-id', type: 'mov' }),
+    );
+    expect(result.pairedVideoUuid).toBe('new-video-uuid');
+  });
+
+  test('when an edited Live Photo without a video id is replaced and a video with its name is already in Drive, then that video gets the new content instead of being reused', async () => {
+    mockCheckFileExistence.mockResolvedValue({ existentFiles: [{ uuid: 'same-name-video-uuid' }] });
+
+    const result = await PhotoUploadService.replace(makeLivePhotoAsset(), 'photo-remote-id', DEVICE_ID, PHOTOS_BUCKET);
+
+    expect(mockReplaceFileEntry).toHaveBeenCalledWith(
+      'same-name-video-uuid',
+      expect.objectContaining({
+        fileId: 'video-bucket-file-id',
+      }),
+    );
+    expect(result.pairedVideoUuid).toBe('same-name-video-uuid');
+  });
+});
+
+describe('uploading the current video of a Live Photo', () => {
+  const credentials = { bucketId: PHOTOS_BUCKET, encryptionKey: 'key', bridgeUser: 'user', bridgePass: 'pass' };
+  const videoParams = {
+    videoLocalPath: '/tmp/video.mov',
+    videoFileName: 'FullSizeRender.mov',
+    photoPlainName: 'IMG_0001',
+    folderUuid: 'folder-uuid',
+    creationIso: '2026-01-01T00:00:00.000Z',
+    modificationIso: '2026-01-02T00:00:00.000Z',
+    credentials,
+  };
+
+  beforeEach(() => {
+    mockUploadFile.mockReset().mockResolvedValue('video-bucket-file-id');
+  });
+
+  test('when the Live Photo already has a video in Drive, then the content of that video is replaced', async () => {
+    const videoUuid = await uploadCurrentPairedVideo({ ...videoParams, existingPairedVideoRemoteFileId: 'video-uuid' });
+
+    expect(mockReplaceFileEntry).toHaveBeenCalledWith(
+      'video-uuid',
+      expect.objectContaining({
+        fileId: 'video-bucket-file-id',
+      }),
+    );
+    expect(mockCheckFileExistence).not.toHaveBeenCalled();
+    expect(videoUuid).toBe('video-uuid');
+  });
+
+  test('when the Live Photo has no video in Drive and none has its name, then the video is uploaded as a new file', async () => {
+    mockCreateFileEntry.mockResolvedValue({ uuid: 'new-video-uuid' });
+
+    const videoUuid = await uploadCurrentPairedVideo(videoParams);
+
+    expect(mockCreateFileEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ fileId: 'video-bucket-file-id', plainName: 'IMG_0001.livephoto', type: 'mov' }),
+    );
+    expect(mockReplaceFileEntry).not.toHaveBeenCalled();
+    expect(videoUuid).toBe('new-video-uuid');
+  });
+
+  test('when the Live Photo has no video id but a video with its name is in Drive, then that video gets the current content', async () => {
+    mockCheckFileExistence.mockResolvedValue({ existentFiles: [{ uuid: 'same-name-video-uuid' }] });
+
+    const videoUuid = await uploadCurrentPairedVideo(videoParams);
+
+    expect(mockReplaceFileEntry).toHaveBeenCalledWith(
+      'same-name-video-uuid',
+      expect.objectContaining({
+        fileId: 'video-bucket-file-id',
+      }),
+    );
+    expect(videoUuid).toBe('same-name-video-uuid');
+  });
+
+  test('when a video with its name appears in Drive while the video is being uploaded, then that video gets the current content', async () => {
+    mockCheckFileExistence
+      .mockResolvedValueOnce({ existentFiles: [] })
+      .mockResolvedValueOnce({ existentFiles: [{ uuid: 'same-name-video-uuid' }] });
+    mockCreateFileEntry.mockRejectedValueOnce({ status: 409 });
+
+    const videoUuid = await uploadCurrentPairedVideo(videoParams);
+
+    expect(mockReplaceFileEntry).toHaveBeenCalledWith(
+      'same-name-video-uuid',
+      expect.objectContaining({
+        fileId: 'video-bucket-file-id',
+      }),
+    );
+    expect(videoUuid).toBe('same-name-video-uuid');
+  });
+
+  test('when the upload is cancelled, then the cancellation reaches the caller', async () => {
+    mockUploadFile.mockReset().mockRejectedValue(new AbortError());
+
+    await expect(
+      uploadCurrentPairedVideo({ ...videoParams, existingPairedVideoRemoteFileId: 'video-uuid' }),
+    ).rejects.toBeInstanceOf(AbortError);
   });
 });

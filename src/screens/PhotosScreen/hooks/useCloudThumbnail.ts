@@ -3,7 +3,11 @@ import { driveFileService } from '@internxt-mobile/services/drive/file';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { photosLocalDB } from 'src/services/photos/database/photosLocalDB';
 import { useAppSelector } from 'src/store/hooks';
+import { cloudThumbnailQueue } from 'src/services/photos/cloudThumbnailQueue';
+import { ThumbnailRequestCancelledError } from 'src/services/photos/errors';
 import { CloudPhotoItem } from '../types';
+
+export const THUMBNAIL_REQUEST_SETTLE_MS = 200;
 
 export const useCloudThumbnail = (item: CloudPhotoItem): { uri: string | null; onImageError: () => void } => {
   const [localPath, setLocalPath] = useState<string | null>(item.thumbnailPath);
@@ -12,6 +16,11 @@ export const useCloudThumbnail = (item: CloudPhotoItem): { uri: string | null; o
   const userRef = useRef(user);
   userRef.current = user;
 
+  // The effect below also runs on retryCount, so id and path changes are tracked explicitly to tell
+  // a recycle or a backfill apart from a retry.
+  const lastItemIdRef = useRef(item.id);
+  const lastThumbnailPathPropRef = useRef(item.thumbnailPath);
+
   const onImageError = useCallback(() => {
     photosLocalDB.setCloudThumbnailPath(item.id, null);
     setLocalPath(null);
@@ -19,28 +28,36 @@ export const useCloudThumbnail = (item: CloudPhotoItem): { uri: string | null; o
   }, [item.id]);
 
   useEffect(() => {
-    // FlashList recycles cells: reset to the new item's persisted path before checking
-    if (retryCount === 0) {
+    const hasItemIdChanged = lastItemIdRef.current !== item.id;
+    const hasPersistedPathChanged = lastThumbnailPathPropRef.current !== item.thumbnailPath;
+    lastItemIdRef.current = item.id;
+    lastThumbnailPathPropRef.current = item.thumbnailPath;
+
+    if (hasItemIdChanged || hasPersistedPathChanged) {
       setLocalPath(item.thumbnailPath);
+    }
+
+    // retryCount belongs to the cell, which FlashList recycles across items, so it only counts as a
+    // retry for the item that actually failed — otherwise one failed image would make every later
+    // item in that cell refetch a thumbnail it already has on disk.
+    const isRetry = retryCount > 0 && !hasItemIdChanged;
+    if (!isRetry && item.thumbnailPath) {
+      return;
     }
 
     const thumbnailBucketId = item.thumbnailBucketId;
     const thumbnailBucketFile = item.thumbnailBucketFile;
     const currentUser = userRef.current;
-
-    // On first mount: skip if path already persisted. On retry (image load failed): always re-fetch.
-    if (retryCount === 0 && item.thumbnailPath) {
-      return;
-    }
     if (!thumbnailBucketId || !thumbnailBucketFile || !currentUser) {
       return;
     }
 
     let cancelled = false;
+    let cancelRequest: (() => void) | undefined;
 
     const fetchThumbnail = async () => {
-      try {
-        const result = await driveFileService.getThumbnail(
+      const request = cloudThumbnailQueue.enqueue(() =>
+        driveFileService.getThumbnail(
           {
             bucketId: thumbnailBucketId,
             bucketFile: thumbnailBucketFile,
@@ -49,21 +66,30 @@ export const useCloudThumbnail = (item: CloudPhotoItem): { uri: string | null; o
             type: item.thumbnailType ?? 'jpg',
           },
           currentUser,
-        );
+        ),
+      );
+      cancelRequest = request.cancel;
+      try {
+        const result = await request.promise;
         if (cancelled) {
           return;
         }
         setLocalPath(result.uri);
         photosLocalDB.setCloudThumbnailPath(item.id, result.uri);
       } catch (error) {
+        if (error instanceof ThumbnailRequestCancelledError) {
+          return;
+        }
         logger.error(`[useCloudThumbnail] Failed to fetch thumbnail for cloud photo ${item.id}: ${error}`);
       }
     };
 
-    fetchThumbnail();
+    const settleTimer = setTimeout(fetchThumbnail, THUMBNAIL_REQUEST_SETTLE_MS);
 
     return () => {
       cancelled = true;
+      clearTimeout(settleTimer);
+      cancelRequest?.();
     };
   }, [item.id, item.thumbnailPath, retryCount]);
 

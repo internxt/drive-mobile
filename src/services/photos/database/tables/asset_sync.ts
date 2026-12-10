@@ -1,4 +1,16 @@
 const TABLE_NAME = 'asset_sync';
+const PAIRED_VIDEO_MAX_ATTEMPTS = 5;
+
+/** SQL for how long to wait, in ms, before the next attempt, given the attempts made so far. */
+const retryDelayMsSql = (attemptCountColumn: string) => `CASE
+           WHEN ${attemptCountColumn} <= 1 THEN       0
+           WHEN ${attemptCountColumn} <= 2 THEN   30000
+           WHEN ${attemptCountColumn} <= 3 THEN  300000
+           ELSE                         1800000
+         END`;
+
+const keepForSameRemoteFile = (column: string) =>
+  `CASE WHEN ${TABLE_NAME}.remote_file_id IS excluded.remote_file_id THEN COALESCE(excluded.${column}, ${TABLE_NAME}.${column}) ELSE excluded.${column} END`;
 
 const statements = {
   createTable: `
@@ -23,11 +35,20 @@ const statements = {
       is_live_photo               INTEGER NOT NULL DEFAULT 0,
       paired_video_remote_file_id TEXT,
       paired_video_status         TEXT,
+      paired_video_attempt_count  INTEGER NOT NULL DEFAULT 0,
       -- BURST: burst photo columns (iOS only). Clean install required when adding these.
       is_burst                    INTEGER NOT NULL DEFAULT 0,
       burst_id                    TEXT,
       burst_member_remote_file_ids TEXT,
-      burst_member_count          INTEGER
+      burst_member_count          INTEGER,
+      -- Captured from the upload/replace call itself (see addedColumns below for existing installs).
+      thumbnail_bucket_id         TEXT,
+      thumbnail_bucket_file       TEXT,
+      thumbnail_type              TEXT,
+      content_file_id             TEXT,
+      bucket                      TEXT,
+      -- uuid of the day folder this asset was uploaded into, straight from the upload call.
+      folder_uuid                 TEXT
     );
   `,
   createIndex: `CREATE INDEX IF NOT EXISTS idx_asset_sync_status ON ${TABLE_NAME}(status);`,
@@ -68,20 +89,30 @@ const statements = {
   `,
 
   markSynced: `
-    INSERT INTO ${TABLE_NAME} (asset_id, status, remote_file_id, synced_at, last_attempt_at, modification_time)
-    VALUES (?, 'synced', ?, (unixepoch() * 1000), (unixepoch() * 1000), ?)
+    INSERT INTO ${TABLE_NAME} (asset_id, status, remote_file_id, synced_at, last_attempt_at, modification_time,
+                               thumbnail_bucket_id, thumbnail_bucket_file, thumbnail_type, content_file_id, bucket,
+                               folder_uuid)
+    VALUES (?, 'synced', ?, (unixepoch() * 1000), (unixepoch() * 1000), ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(asset_id) DO UPDATE SET
-      status            = 'synced',
-      remote_file_id    = excluded.remote_file_id,
-      synced_at         = excluded.synced_at,
-      last_attempt_at   = excluded.last_attempt_at,
-      modification_time = excluded.modification_time;
+      status                 = 'synced',
+      remote_file_id         = excluded.remote_file_id,
+      synced_at              = excluded.synced_at,
+      last_attempt_at        = excluded.last_attempt_at,
+      modification_time      = excluded.modification_time,
+      thumbnail_bucket_id    = ${keepForSameRemoteFile('thumbnail_bucket_id')},
+      thumbnail_bucket_file  = ${keepForSameRemoteFile('thumbnail_bucket_file')},
+      thumbnail_type         = ${keepForSameRemoteFile('thumbnail_type')},
+      content_file_id        = ${keepForSameRemoteFile('content_file_id')},
+      bucket                 = ${keepForSameRemoteFile('bucket')},
+      folder_uuid            = ${keepForSameRemoteFile('folder_uuid')};
   `,
 
   markSyncedLivePhoto: `
     INSERT INTO ${TABLE_NAME} (asset_id, status, remote_file_id, synced_at, last_attempt_at, modification_time,
-                               is_live_photo, paired_video_remote_file_id, paired_video_status)
-    VALUES (?, 'synced', ?, (unixepoch() * 1000), (unixepoch() * 1000), ?, 1, ?, ?)
+                               is_live_photo, paired_video_remote_file_id, paired_video_status,
+                               thumbnail_bucket_id, thumbnail_bucket_file, thumbnail_type, content_file_id, bucket,
+                               folder_uuid, paired_video_attempt_count)
+    VALUES (?, 'synced', ?, (unixepoch() * 1000), (unixepoch() * 1000), ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 0)
     ON CONFLICT(asset_id) DO UPDATE SET
       status                      = 'synced',
       remote_file_id              = excluded.remote_file_id,
@@ -90,14 +121,23 @@ const statements = {
       modification_time           = excluded.modification_time,
       is_live_photo               = 1,
       paired_video_remote_file_id = excluded.paired_video_remote_file_id,
-      paired_video_status         = excluded.paired_video_status;
+      paired_video_status         = excluded.paired_video_status,
+      paired_video_attempt_count  = 0,
+      thumbnail_bucket_id         = ${keepForSameRemoteFile('thumbnail_bucket_id')},
+      thumbnail_bucket_file       = ${keepForSameRemoteFile('thumbnail_bucket_file')},
+      thumbnail_type              = ${keepForSameRemoteFile('thumbnail_type')},
+      content_file_id             = ${keepForSameRemoteFile('content_file_id')},
+      bucket                      = ${keepForSameRemoteFile('bucket')},
+      folder_uuid                 = ${keepForSameRemoteFile('folder_uuid')};
   `,
 
   // BURST: marks a burst representative as synced with its member uuids (iOS only).
   markSyncedBurst: `
     INSERT INTO ${TABLE_NAME} (asset_id, status, remote_file_id, synced_at, last_attempt_at, modification_time,
-                               is_burst, burst_id, burst_member_remote_file_ids, burst_member_count)
-    VALUES (?, 'synced', ?, (unixepoch() * 1000), (unixepoch() * 1000), ?, 1, ?, ?, ?)
+                               is_burst, burst_id, burst_member_remote_file_ids, burst_member_count,
+                               thumbnail_bucket_id, thumbnail_bucket_file, thumbnail_type, content_file_id, bucket,
+                               folder_uuid)
+    VALUES (?, 'synced', ?, (unixepoch() * 1000), (unixepoch() * 1000), ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(asset_id) DO UPDATE SET
       status                       = 'synced',
       remote_file_id               = excluded.remote_file_id,
@@ -107,7 +147,13 @@ const statements = {
       is_burst                     = 1,
       burst_id                     = excluded.burst_id,
       burst_member_remote_file_ids = excluded.burst_member_remote_file_ids,
-      burst_member_count           = excluded.burst_member_count;
+      burst_member_count           = excluded.burst_member_count,
+      thumbnail_bucket_id          = ${keepForSameRemoteFile('thumbnail_bucket_id')},
+      thumbnail_bucket_file        = ${keepForSameRemoteFile('thumbnail_bucket_file')},
+      thumbnail_type               = ${keepForSameRemoteFile('thumbnail_type')},
+      content_file_id              = ${keepForSameRemoteFile('content_file_id')},
+      bucket                       = ${keepForSameRemoteFile('bucket')},
+      folder_uuid                  = ${keepForSameRemoteFile('folder_uuid')};
   `,
 
   markError: `
@@ -130,7 +176,9 @@ const statements = {
            created_at, last_attempt_at, modification_time,
            file_name, file_size, creation_time, width, height, duration, media_type,
            is_live_photo, paired_video_remote_file_id, paired_video_status,
-           is_burst, burst_id, burst_member_remote_file_ids, burst_member_count
+           is_burst, burst_id, burst_member_remote_file_ids, burst_member_count,
+           thumbnail_bucket_id, thumbnail_bucket_file, thumbnail_type, content_file_id, bucket,
+           folder_uuid
     FROM ${TABLE_NAME} WHERE asset_id = ?;
   `,
   getSyncedInList: (placeholders: string) =>
@@ -153,18 +201,13 @@ const statements = {
   revertCloudDeleted: (placeholders: string) =>
     `UPDATE ${TABLE_NAME} SET status = 'synced', deleted_at = NULL WHERE status = 'cloud_deleted' AND remote_file_id IN (${placeholders});`,
   getPendingAssets: `
-    SELECT asset_id, status, remote_file_id, is_burst, burst_member_count FROM ${TABLE_NAME}
+    SELECT asset_id, status, remote_file_id, paired_video_remote_file_id, is_burst, burst_member_count FROM ${TABLE_NAME}
     WHERE status IN ('pending', 'pending_edit')
        OR (
          status = 'error'
          AND attempt_count < 5
          AND last_attempt_at IS NOT NULL
-         AND last_attempt_at < (unixepoch() * 1000) - CASE
-           WHEN attempt_count <= 1 THEN       0
-           WHEN attempt_count <= 2 THEN   30000
-           WHEN attempt_count <= 3 THEN  300000
-           ELSE                         1800000
-         END
+         AND last_attempt_at < (unixepoch() * 1000) - ${retryDelayMsSql('attempt_count')}
        )
     ORDER BY creation_time DESC NULLS LAST;
   `,
@@ -218,6 +261,38 @@ const statements = {
       AND burst_member_count IS NULL;
   `,
 
+  getIncompleteLivePhotos: `
+    SELECT asset_id, paired_video_remote_file_id, file_name, creation_time, modification_time
+    FROM ${TABLE_NAME}
+    WHERE status = 'synced'
+      AND is_live_photo = 1
+      AND paired_video_status IN ('error', 'outdated')
+      AND paired_video_attempt_count < ${PAIRED_VIDEO_MAX_ATTEMPTS}
+      AND (
+        last_attempt_at IS NULL
+        OR last_attempt_at < (unixepoch() * 1000) - ${retryDelayMsSql('paired_video_attempt_count')}
+      );
+  `,
+  markPairedVideoSynced: `
+    UPDATE ${TABLE_NAME}
+    SET paired_video_remote_file_id = ?, paired_video_status = 'synced', paired_video_attempt_count = 0
+    WHERE asset_id = ?
+      AND status = 'synced'
+      AND is_live_photo = 1
+      AND paired_video_status IN ('error', 'outdated');
+  `,
+  addPairedVideoAttempt: `
+    UPDATE ${TABLE_NAME}
+    SET paired_video_attempt_count = paired_video_attempt_count + 1, last_attempt_at = (unixepoch() * 1000)
+    WHERE asset_id = ?;
+  `,
+  stopPairedVideoRetries: `
+    UPDATE ${TABLE_NAME} SET paired_video_attempt_count = ${PAIRED_VIDEO_MAX_ATTEMPTS} WHERE asset_id = ?;
+  `,
+  resetPairedVideoAttempts: `
+    UPDATE ${TABLE_NAME} SET paired_video_attempt_count = 0 WHERE paired_video_status IN ('error', 'outdated');
+  `,
+
   hasAnyEntry: `SELECT EXISTS(SELECT 1 FROM ${TABLE_NAME}) AS result;`,
 
   getManifestEntries: `
@@ -241,4 +316,16 @@ const statements = {
   `,
 };
 
-export default { TABLE_NAME, statements };
+// Columns added after the table shipped; installs created before them get them through
+// photosLocalDB's schema migration.
+const addedColumns = [
+  { name: 'thumbnail_bucket_id', type: 'TEXT' },
+  { name: 'thumbnail_bucket_file', type: 'TEXT' },
+  { name: 'thumbnail_type', type: 'TEXT' },
+  { name: 'content_file_id', type: 'TEXT' },
+  { name: 'bucket', type: 'TEXT' },
+  { name: 'folder_uuid', type: 'TEXT' },
+  { name: 'paired_video_attempt_count', type: 'INTEGER NOT NULL DEFAULT 0' },
+];
+
+export default { TABLE_NAME, statements, addedColumns };

@@ -1,6 +1,6 @@
+import strings from 'assets/lang/strings';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { CloudAssetEntry } from 'src/services/photos/database/photosLocalDB';
-import { GroupSyncStatus } from '../components/GroupHeader/PhotosGroupHeader';
 import { TimelineDateGroup } from '../components/PhotosTimeline';
 import { PhotoDateGroup, PhotoItem } from '../types';
 import {
@@ -8,12 +8,18 @@ import {
   assetToPhotoItem,
   buildFlatTimeline,
   cloudEntryToPhotoItem,
+  createLocalGroupsCache,
+  createMergedDaysCache,
   findGroupForIndex,
   formatVideoDuration,
+  getWithheldPhotoPositions,
   getDateLabel,
   getGroupSyncStatus,
   groupAssetsByDate,
+  groupCloudItemsByDay,
   mergeCloudIntoGroups,
+  reuseUnchangedCloudItems,
+  withholdPhotosInsertedAbove,
 } from './photoTimelineGroups';
 
 jest.mock('expo-media-library/legacy', () => ({
@@ -54,10 +60,7 @@ const makeDateGroup = (overrides: Partial<PhotoDateGroup> = {}): PhotoDateGroup 
   ...overrides,
 });
 
-const makeTimelineGroup = (
-  group: PhotoDateGroup,
-  syncStatus: GroupSyncStatus = { type: 'count', count: group.photos.length },
-): TimelineDateGroup => ({ group, syncStatus });
+const makeTimelineGroup = (group: PhotoDateGroup): TimelineDateGroup => ({ group });
 
 describe('video duration formatter', () => {
   test('when the video is shorter than a minute, then formats seconds with a zero-padded two-digit field', () => {
@@ -104,77 +107,75 @@ describe('date label formatting', () => {
     expect(label).toContain('Mar');
     expect(label).toContain('2023');
   });
+
+  describe('when the app is in Spanish', () => {
+    beforeEach(() => {
+      strings.setLanguage('es');
+    });
+
+    afterEach(() => {
+      strings.setLanguage('en');
+    });
+
+    test('when the app is in Spanish, then photos taken today are labelled in Spanish', () => {
+      expect(getDateLabel(new Date('2024-06-15T08:00:00'), now)).toBe('Hoy');
+    });
+
+    test('when the app is in Spanish, then photos taken yesterday are labelled in Spanish', () => {
+      expect(getDateLabel(new Date('2024-06-14T08:00:00'), now)).toBe('Ayer');
+    });
+
+    test('when the app is in Spanish, then the date label uses Spanish month names', () => {
+      const label = getDateLabel(new Date('2024-03-01T12:00:00'), now);
+      expect(label).toContain('mar');
+      expect(label).not.toContain('Mar');
+    });
+  });
 });
 
 describe('local asset to photo item conversion', () => {
   test('when the asset is not synced and not uploading, then its backup state is not-backed', () => {
     const asset = makeAsset();
-    const item = assetToPhotoItem(asset, new Set(), new Set());
+    const item = assetToPhotoItem(asset, new Set());
     expect(item.backupState).toBe('not-backed');
   });
 
   test('when the asset is in the synced set, then its backup state is backed', () => {
     const asset = makeAsset({ id: 'asset-1' });
-    const item = assetToPhotoItem(asset, new Set(['asset-1']), new Set());
+    const item = assetToPhotoItem(asset, new Set(['asset-1']));
     expect(item.backupState).toBe('backed');
-  });
-
-  test('when the asset is currently uploading, then its backup state is uploading regardless of synced set', () => {
-    const asset = makeAsset({ id: 'asset-1' });
-    const item = assetToPhotoItem(asset, new Set(['asset-1']), new Set(['asset-1']));
-    expect(item.backupState).toBe('uploading');
   });
 
   test('when the asset is a photo, then media type is photo and duration is undefined', () => {
     const asset = makeAsset({ mediaType: MediaLibrary.MediaType.photo });
-    const item = assetToPhotoItem(asset, new Set(), new Set());
+    const item = assetToPhotoItem(asset, new Set());
     expect(item.mediaType).toBe('photo');
     expect(item.duration).toBeUndefined();
   });
 
   test('when the asset is a video, then media type is video and duration is formatted', () => {
     const asset = makeAsset({ mediaType: MediaLibrary.MediaType.video, duration: 125 });
-    const item = assetToPhotoItem(asset, new Set(), new Set());
+    const item = assetToPhotoItem(asset, new Set());
     expect(item.mediaType).toBe('video');
     expect(item.duration).toBe('2:05');
   });
 
   test('when a device asset is converted to a timeline item, then its modification time is carried over', () => {
     const asset = makeAsset({ modificationTime: new Date('2024-07-01T09:30:00').getTime() });
-    const item = assetToPhotoItem(asset, new Set(), new Set());
+    const item = assetToPhotoItem(asset, new Set());
     expect(item.modificationTime).toBe(new Date('2024-07-01T09:30:00').getTime());
   });
 
   test('when the asset is in the cloud-deleted set, then its backup state is cloud-deleted', () => {
     const asset = makeAsset({ id: 'asset-1' });
-    const item = assetToPhotoItem(asset, new Set(), new Set(), undefined, undefined, new Set(['asset-1']));
+    const item = assetToPhotoItem(asset, new Set(), undefined, undefined, new Set(['asset-1']));
     expect(item.backupState).toBe('cloud-deleted');
   });
 
   test('when the asset is both synced and cloud-deleted, then synced takes priority', () => {
     const asset = makeAsset({ id: 'asset-1' });
-    const item = assetToPhotoItem(
-      asset,
-      new Set(['asset-1']),
-      new Set(),
-      undefined,
-      undefined,
-      new Set(['asset-1']),
-    );
+    const item = assetToPhotoItem(asset, new Set(['asset-1']), undefined, undefined, new Set(['asset-1']));
     expect(item.backupState).toBe('backed');
-  });
-
-  test('when the asset is both uploading and cloud-deleted, then uploading takes priority', () => {
-    const asset = makeAsset({ id: 'asset-1' });
-    const item = assetToPhotoItem(
-      asset,
-      new Set(),
-      new Set(['asset-1']),
-      undefined,
-      undefined,
-      new Set(['asset-1']),
-    );
-    expect(item.backupState).toBe('uploading');
   });
 });
 
@@ -184,7 +185,7 @@ describe('grouping assets by date', () => {
       makeAsset({ id: 'a1', creationTime: new Date('2024-06-15T08:00:00').getTime() }),
       makeAsset({ id: 'a2', creationTime: new Date('2024-06-15T20:00:00').getTime() }),
     ];
-    const groups = groupAssetsByDate(assets, new Set(), new Set());
+    const groups = groupAssetsByDate(assets, new Set());
     expect(groups).toHaveLength(1);
     expect(groups[0].photos).toHaveLength(2);
   });
@@ -194,26 +195,56 @@ describe('grouping assets by date', () => {
       makeAsset({ id: 'a1', creationTime: new Date('2024-06-15T12:00:00').getTime() }),
       makeAsset({ id: 'a2', creationTime: new Date('2024-06-14T12:00:00').getTime() }),
     ];
-    const groups = groupAssetsByDate(assets, new Set(), new Set());
+    const groups = groupAssetsByDate(assets, new Set());
     expect(groups).toHaveLength(2);
   });
 
   test('when given an empty asset list, then returns no groups', () => {
-    expect(groupAssetsByDate([], new Set(), new Set())).toHaveLength(0);
+    expect(groupAssetsByDate([], new Set())).toHaveLength(0);
   });
 
   test('when an asset is synced, then the corresponding photo item has a backed state', () => {
     const asset = makeAsset({ id: 'a1' });
-    const groups = groupAssetsByDate([asset], new Set(['a1']), new Set());
+    const groups = groupAssetsByDate([asset], new Set(['a1']));
     const photo = groups[0].photos[0] as PhotoItem;
     expect(photo.backupState).toBe('backed');
   });
 
   test('when an asset is cloud-deleted, then the corresponding photo item has a cloud-deleted state', () => {
     const asset = makeAsset({ id: 'a1' });
-    const groups = groupAssetsByDate([asset], new Set(), new Set(), undefined, undefined, new Set(['a1']));
+    const groups = groupAssetsByDate([asset], new Set(), undefined, undefined, new Set(['a1']));
     const photo = groups[0].photos[0] as PhotoItem;
     expect(photo.backupState).toBe('cloud-deleted');
+  });
+
+  test('when the photo list is regrouped without changes, then every photo and every day keeps the same object', () => {
+    const assets = [
+      makeAsset({ id: 'a1', creationTime: new Date('2024-06-15T12:00:00').getTime() }),
+      makeAsset({ id: 'a2', creationTime: new Date('2024-06-14T12:00:00').getTime() }),
+    ];
+    const cache = createLocalGroupsCache();
+    const firstGroups = groupAssetsByDate(assets, new Set(), undefined, undefined, undefined, cache);
+
+    const secondGroups = groupAssetsByDate(assets, new Set(), undefined, undefined, undefined, cache);
+
+    expect(secondGroups[0]).toBe(firstGroups[0]);
+    expect(secondGroups[1]).toBe(firstGroups[1]);
+    expect(secondGroups[0].photos[0]).toBe(firstGroups[0].photos[0]);
+  });
+
+  test('when one photo becomes backed up, then only its day is rebuilt and the other days keep the same object', () => {
+    const assets = [
+      makeAsset({ id: 'a1', creationTime: new Date('2024-06-15T12:00:00').getTime() }),
+      makeAsset({ id: 'a2', creationTime: new Date('2024-06-14T12:00:00').getTime() }),
+    ];
+    const cache = createLocalGroupsCache();
+    const firstGroups = groupAssetsByDate(assets, new Set(), undefined, undefined, undefined, cache);
+
+    const secondGroups = groupAssetsByDate(assets, new Set(['a1']), undefined, undefined, undefined, cache);
+
+    expect(secondGroups[0]).not.toBe(firstGroups[0]);
+    expect((secondGroups[0].photos[0] as PhotoItem).backupState).toBe('backed');
+    expect(secondGroups[1]).toBe(firstGroups[1]);
   });
 });
 
@@ -422,7 +453,11 @@ describe('group sync status', () => {
 
 describe('building flat photo timeline', () => {
   test('when a single group with two photos is provided, then photos contains those two photos and one boundary', () => {
-    const group = makeDateGroup({ id: 'g1', label: 'Today', photos: [makePhotoItem({ id: 'p1' }), makePhotoItem({ id: 'p2' })] });
+    const group = makeDateGroup({
+      id: 'g1',
+      label: 'Today',
+      photos: [makePhotoItem({ id: 'p1' }), makePhotoItem({ id: 'p2' })],
+    });
     const { photos, boundaries } = buildFlatTimeline([makeTimelineGroup(group)]);
     expect(photos).toHaveLength(2);
     expect(photos[0].id).toBe('p1');
@@ -447,11 +482,10 @@ describe('building flat photo timeline', () => {
     expect(boundaries).toHaveLength(0);
   });
 
-  test('when a group has a sync status, then the boundary carries that sync status', () => {
+  test('when a group starts a boundary, then the boundary carries that group', () => {
     const group = makeDateGroup({ id: 'g1', photos: [makePhotoItem({})] });
-    const syncStatus: GroupSyncStatus = { type: 'uploading', count: 3 };
-    const { boundaries } = buildFlatTimeline([{ group, syncStatus }]);
-    expect(boundaries[0].syncStatus).toEqual(syncStatus);
+    const { boundaries } = buildFlatTimeline([{ group }]);
+    expect(boundaries[0].group).toBe(group);
   });
 });
 
@@ -505,12 +539,60 @@ describe('cloud entry to photo item conversion', () => {
   });
 });
 
+describe('reusing unchanged cloud items', () => {
+  const buildItem = (remoteFileId: string, fileName = 'photo.jpg') =>
+    cloudEntryToPhotoItem(makeCloudEntry({ remoteFileId, fileName }));
+
+  test('when the reloaded cloud list has the same content, then the previous list is returned', () => {
+    const previousItems = [buildItem('cloud-a'), buildItem('cloud-b')];
+
+    const result = reuseUnchangedCloudItems(previousItems, [buildItem('cloud-a'), buildItem('cloud-b')]);
+
+    expect(result).toBe(previousItems);
+  });
+
+  test('when one cloud photo is added, then the photos that did not change keep their objects', () => {
+    const previousItems = [buildItem('cloud-a'), buildItem('cloud-b')];
+
+    const result = reuseUnchangedCloudItems(previousItems, [
+      buildItem('cloud-a'),
+      buildItem('cloud-b'),
+      buildItem('cloud-c'),
+    ]);
+
+    expect(result).not.toBe(previousItems);
+    expect(result).toHaveLength(3);
+    expect(result[0]).toBe(previousItems[0]);
+    expect(result[1]).toBe(previousItems[1]);
+  });
+
+  test('when a cloud photo changes, then only that photo gets a new object', () => {
+    const previousItems = [buildItem('cloud-a'), buildItem('cloud-b')];
+    const changedItem = buildItem('cloud-b', 'renamed.jpg');
+
+    const result = reuseUnchangedCloudItems(previousItems, [buildItem('cloud-a'), changedItem]);
+
+    expect(result[0]).toBe(previousItems[0]);
+    expect(result[1]).toBe(changedItem);
+  });
+
+  test('when a cloud photo is removed, then a new list is returned without it', () => {
+    const previousItems = [buildItem('cloud-a'), buildItem('cloud-b')];
+
+    const result = reuseUnchangedCloudItems(previousItems, [buildItem('cloud-a')]);
+
+    expect(result).not.toBe(previousItems);
+    expect(result).toEqual([previousItems[0]]);
+    expect(result[0]).toBe(previousItems[0]);
+  });
+});
+
 describe('finding the group that owns a given flat index', () => {
   const makeBoundary = (startIndex: number, id: string): GroupBoundary => ({
     startIndex,
     id,
     label: id,
-    syncStatus: { type: 'count', count: 1 },
+    group: makeDateGroup({ id }),
   });
 
   test('when boundaries is empty, then returns undefined', () => {
@@ -547,12 +629,19 @@ describe('finding the group that owns a given flat index', () => {
     const c = makeBoundary(7, 'day-c');
     expect(findGroupForIndex([a, b, c], 10)).toEqual(c);
   });
+
+  test('when an empty day shares its start with the next day, then the day with photos is returned', () => {
+    const dayWithPhotosBefore = makeBoundary(0, 'day-a');
+    const emptyDay = makeBoundary(3, 'day-b');
+    const dayWithPhotos = makeBoundary(3, 'day-c');
+    expect(findGroupForIndex([dayWithPhotosBefore, emptyDay, dayWithPhotos], 3)).toEqual(dayWithPhotos);
+  });
 });
 
 describe('merging cloud items into local groups', () => {
   test('when there are no cloud items, then the local groups are returned unchanged', () => {
     const localGroups = [makeDateGroup()];
-    const result = mergeCloudIntoGroups(localGroups, []);
+    const result = mergeCloudIntoGroups(localGroups, groupCloudItemsByDay([]));
     expect(result).toBe(localGroups);
   });
 
@@ -560,7 +649,7 @@ describe('merging cloud items into local groups', () => {
     const folderDate = new Date('2024-06-15T12:00:00').getTime();
     const localGroups = [makeDateGroup({ id: new Date('2024-06-15T12:00:00').toDateString() })];
     const cloudItem = cloudEntryToPhotoItem(makeCloudEntry({ folderDate }));
-    const result = mergeCloudIntoGroups(localGroups, [cloudItem]);
+    const result = mergeCloudIntoGroups(localGroups, groupCloudItemsByDay([cloudItem]));
     expect(result[0].photos).toHaveLength(2);
   });
 
@@ -568,7 +657,7 @@ describe('merging cloud items into local groups', () => {
     const folderDate = new Date('2024-05-01T12:00:00').getTime();
     const localGroups = [makeDateGroup({ id: new Date('2024-06-15T12:00:00').toDateString() })];
     const cloudItem = cloudEntryToPhotoItem(makeCloudEntry({ folderDate }));
-    const result = mergeCloudIntoGroups(localGroups, [cloudItem]);
+    const result = mergeCloudIntoGroups(localGroups, groupCloudItemsByDay([cloudItem]));
     expect(result).toHaveLength(2);
   });
 
@@ -577,7 +666,225 @@ describe('merging cloud items into local groups', () => {
     const newerAt = new Date('2024-06-15T12:00:00').getTime();
     const localGroups = [makeDateGroup({ id: new Date(olderAt).toDateString() })];
     const cloudItem = cloudEntryToPhotoItem(makeCloudEntry({ folderDate: newerAt }));
-    const result = mergeCloudIntoGroups(localGroups, [cloudItem]);
+    const result = mergeCloudIntoGroups(localGroups, groupCloudItemsByDay([cloudItem]));
     expect(new Date(result[0].id).getTime()).toBeGreaterThan(new Date(result[1].id).getTime());
+  });
+
+  test('when a local photo at 09:00 and a cloud-only photo with creationTimeApi at 18:00 share the same day, then the cloud-only photo appears before the local one', () => {
+    const day = new Date('2024-06-15T00:00:00');
+    const localGroups = [
+      makeDateGroup({
+        id: day.toDateString(),
+        photos: [makePhotoItem({ id: 'local-morning', createdAt: new Date('2024-06-15T09:00:00').getTime() })],
+      }),
+    ];
+    const cloudItem = cloudEntryToPhotoItem(
+      makeCloudEntry({
+        remoteFileId: 'cloud-evening',
+        folderDate: day.getTime(),
+        creationTimeApi: new Date('2024-06-15T18:00:00').getTime(),
+      }),
+    );
+
+    const result = mergeCloudIntoGroups(localGroups, groupCloudItemsByDay([cloudItem]));
+
+    expect(result[0].photos.map((p) => p.id)).toEqual(['cloud-evening', 'local-morning']);
+  });
+
+  test('when a legacy cloud-only photo has no creationTimeApi, then it falls back to folderDate and the order stays deterministic', () => {
+    const day = new Date('2024-06-15T00:00:00');
+    const localGroups = [
+      makeDateGroup({
+        id: day.toDateString(),
+        photos: [makePhotoItem({ id: 'local-noon', createdAt: new Date('2024-06-15T12:00:00').getTime() })],
+      }),
+    ];
+    // folderDate is midnight of the day — older than any local capture time within that day, so
+    // a legacy row with no creationTimeApi sorts after local items, not interleaved incorrectly.
+    const cloudItem = cloudEntryToPhotoItem(
+      makeCloudEntry({ remoteFileId: 'cloud-legacy', folderDate: day.getTime(), creationTimeApi: null }),
+    );
+
+    const result = mergeCloudIntoGroups(localGroups, groupCloudItemsByDay([cloudItem]));
+
+    expect(result[0].photos.map((p) => p.id)).toEqual(['local-noon', 'cloud-legacy']);
+  });
+
+  test('when two cloud-only photos share the same creationTimeApi, then they are ordered by id', () => {
+    const day = new Date('2024-06-15T00:00:00');
+    const sameTime = new Date('2024-06-15T10:00:00').getTime();
+    const localGroups = [makeDateGroup({ id: day.toDateString(), photos: [] })];
+    const cloudItems = [
+      cloudEntryToPhotoItem(
+        makeCloudEntry({ remoteFileId: 'b-remote', folderDate: day.getTime(), creationTimeApi: sameTime }),
+      ),
+      cloudEntryToPhotoItem(
+        makeCloudEntry({ remoteFileId: 'a-remote', folderDate: day.getTime(), creationTimeApi: sameTime }),
+      ),
+    ];
+
+    const result = mergeCloudIntoGroups(localGroups, groupCloudItemsByDay(cloudItems));
+
+    expect(result[0].photos.map((p) => p.id)).toEqual(['a-remote', 'b-remote']);
+  });
+
+  test('when a day group has no cloud additions, then the same group reference is returned', () => {
+    const localGroups = [makeDateGroup()];
+    const otherDayCloudItem = cloudEntryToPhotoItem(
+      makeCloudEntry({ folderDate: new Date('2024-05-01T12:00:00').getTime() }),
+    );
+
+    const result = mergeCloudIntoGroups(localGroups, groupCloudItemsByDay([otherDayCloudItem]));
+
+    expect(result.find((g) => g.id === localGroups[0].id)).toBe(localGroups[0]);
+  });
+  test('when the cloud photos of one day are unchanged, then that merged day keeps the same object', () => {
+    const firstDayLocal = makeDateGroup({ id: new Date('2024-06-15T12:00:00').toDateString() });
+    const secondDayLocal = makeDateGroup({ id: new Date('2024-06-14T12:00:00').toDateString() });
+    const firstDayDate = new Date('2024-06-15T12:00:00').getTime();
+    const secondDayDate = new Date('2024-06-14T12:00:00').getTime();
+    const buildCloudItems = () => [
+      cloudEntryToPhotoItem(makeCloudEntry({ remoteFileId: 'cloud-a', folderDate: firstDayDate })),
+      cloudEntryToPhotoItem(makeCloudEntry({ remoteFileId: 'cloud-b', folderDate: secondDayDate })),
+    ];
+    const cache = createMergedDaysCache();
+    const previousItems = buildCloudItems();
+    const firstResult = mergeCloudIntoGroups(
+      [firstDayLocal, secondDayLocal],
+      groupCloudItemsByDay(previousItems),
+      cache,
+    );
+
+    const nextItems = [
+      ...buildCloudItems(),
+      cloudEntryToPhotoItem(makeCloudEntry({ remoteFileId: 'cloud-c', folderDate: secondDayDate })),
+    ];
+    const reusedItems = reuseUnchangedCloudItems(previousItems, nextItems);
+    const nextResult = mergeCloudIntoGroups([firstDayLocal, secondDayLocal], groupCloudItemsByDay(reusedItems), cache);
+
+    expect(nextResult[0]).toBe(firstResult[0]);
+    expect(nextResult[1]).not.toBe(firstResult[1]);
+  });
+
+  test('when a day only has cloud photos and they are unchanged, then that merged day keeps the same object', () => {
+    const cloudItem = cloudEntryToPhotoItem(makeCloudEntry({ folderDate: new Date('2024-05-01T12:00:00').getTime() }));
+    const cloudByDay = groupCloudItemsByDay([cloudItem]);
+    const cache = createMergedDaysCache();
+    const firstResult = mergeCloudIntoGroups([], cloudByDay, cache);
+
+    const secondResult = mergeCloudIntoGroups([], cloudByDay, cache);
+
+    expect(secondResult[0]).toBe(firstResult[0]);
+  });
+});
+
+describe('holding back photos inserted above the visible ones', () => {
+  const photoWithId = (id: string) => makePhotoItem({ id });
+  const groupWithPhotos = (id: string, photoIds: string[]) =>
+    makeTimelineGroup(makeDateGroup({ id, photos: photoIds.map(photoWithId) }));
+  const collectPhotoIds = (groups: TimelineDateGroup[]) =>
+    groups.flatMap((timelineGroup) => timelineGroup.group.photos.map((photo) => photo.id));
+
+  test('when a new photo arrives above the first visible photo, then it is held back', () => {
+    const groups = [groupWithPhotos('day-1', ['a', 'new', 'b']), groupWithPhotos('day-2', ['c'])];
+
+    const keptGroups = withholdPhotosInsertedAbove({
+      groups,
+      displayedPhotoIds: new Set(['a', 'b', 'c']),
+      firstVisiblePhotoId: 'c',
+    });
+
+    expect(collectPhotoIds(keptGroups)).toEqual(['a', 'b', 'c']);
+  });
+
+  test('when a new photo arrives below the first visible photo, then it is shown', () => {
+    const groups = [groupWithPhotos('day-1', ['a', 'b']), groupWithPhotos('day-2', ['c', 'new'])];
+
+    const keptGroups = withholdPhotosInsertedAbove({
+      groups,
+      displayedPhotoIds: new Set(['a', 'b', 'c']),
+      firstVisiblePhotoId: 'b',
+    });
+
+    expect(keptGroups).toBe(groups);
+  });
+
+  test('when every photo of a new day is held back, then that day is not shown', () => {
+    const groups = [groupWithPhotos('new-day', ['new']), groupWithPhotos('day-1', ['a', 'b'])];
+
+    const keptGroups = withholdPhotosInsertedAbove({
+      groups,
+      displayedPhotoIds: new Set(['a', 'b']),
+      firstVisiblePhotoId: 'b',
+    });
+
+    expect(keptGroups.map((timelineGroup) => timelineGroup.group.id)).toEqual(['day-1']);
+  });
+
+  test('when the first visible photo is no longer in the timeline, then every photo is shown', () => {
+    const groups = [groupWithPhotos('day-1', ['new', 'a'])];
+
+    const keptGroups = withholdPhotosInsertedAbove({
+      groups,
+      displayedPhotoIds: new Set(['a', 'gone']),
+      firstVisiblePhotoId: 'gone',
+    });
+
+    expect(keptGroups).toBe(groups);
+  });
+
+  test('when a photo above the visible ones is removed, then it disappears right away', () => {
+    const groups = [groupWithPhotos('day-1', ['a', 'c'])];
+
+    const keptGroups = withholdPhotosInsertedAbove({
+      groups,
+      displayedPhotoIds: new Set(['a', 'b', 'c']),
+      firstVisiblePhotoId: 'c',
+    });
+
+    expect(collectPhotoIds(keptGroups)).toEqual(['a', 'c']);
+  });
+});
+
+describe('locating the photos held back above the visible ones', () => {
+  const photoWithId = (id: string) => makePhotoItem({ id });
+  const groupWithPhotos = (id: string, photoIds: string[]) =>
+    makeTimelineGroup(makeDateGroup({ id, photos: photoIds.map(photoWithId) }));
+
+  test('when new photos are held back, then the position of the lowest one is reported', () => {
+    const groups = [groupWithPhotos('day-1', ['new-1', 'a', 'new-2']), groupWithPhotos('day-2', ['b', 'c'])];
+
+    const { positionById, lastWithheldPosition } = getWithheldPhotoPositions({
+      groups,
+      displayedPhotoIds: new Set(['a', 'b', 'c']),
+      firstVisiblePhotoId: 'c',
+    });
+
+    expect(lastWithheldPosition).toBe(2);
+    expect(positionById.get('b')).toBe(3);
+  });
+
+  test('when the new photos are below the first visible photo, then none is reported as held back', () => {
+    const groups = [groupWithPhotos('day-1', ['a', 'b']), groupWithPhotos('day-2', ['new'])];
+
+    const { lastWithheldPosition } = getWithheldPhotoPositions({
+      groups,
+      displayedPhotoIds: new Set(['a', 'b']),
+      firstVisiblePhotoId: 'b',
+    });
+
+    expect(lastWithheldPosition).toBe(-1);
+  });
+
+  test('when the first visible photo is no longer in the timeline, then none is reported as held back', () => {
+    const groups = [groupWithPhotos('day-1', ['new', 'a'])];
+
+    const { lastWithheldPosition } = getWithheldPhotoPositions({
+      groups,
+      displayedPhotoIds: new Set(['a']),
+      firstVisiblePhotoId: 'deleted',
+    });
+
+    expect(lastWithheldPosition).toBe(-1);
   });
 });
