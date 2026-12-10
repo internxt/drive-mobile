@@ -32,7 +32,10 @@ const keepStoredWhenIncomingIsEmpty = (key: keyof typeof COLUMNS_KEPT_WHEN_INCOM
   return `${column} = COALESCE(excluded.${column}, ${TABLE_NAME}.${column})`;
 };
 
-const keepStoredPairingWhenIncomingIsUnpaired = (column: string) =>
+const PAIRING_COLUMNS = ['is_live_photo', 'live_photo_role', 'paired_remote_file_id'] as const;
+type PairingColumn = (typeof PAIRING_COLUMNS)[number];
+
+const keepStoredPairingWhenIncomingIsUnpaired = (column: PairingColumn) =>
   `${column} = CASE WHEN excluded.paired_remote_file_id IS NULL AND ${TABLE_NAME}.live_photo_role = '${LIVE_PHOTO_ROLE.photo}' THEN ${TABLE_NAME}.${column} ELSE excluded.${column} END`;
 
 const COLUMNS = `
@@ -44,17 +47,9 @@ const COLUMNS = `
   burst_role, burst_group_id, uploaded_at, is_favorite
 `;
 
-const PLAIN_PAIRING_ASSIGNMENTS = [
-  'is_live_photo          = excluded.is_live_photo',
-  'live_photo_role        = excluded.live_photo_role',
-  'paired_remote_file_id  = excluded.paired_remote_file_id',
-];
+const PLAIN_PAIRING_ASSIGNMENTS = PAIRING_COLUMNS.map((column) => `${column} = excluded.${column}`);
 
-const KEPT_PAIRING_ASSIGNMENTS = [
-  keepStoredPairingWhenIncomingIsUnpaired('is_live_photo'),
-  keepStoredPairingWhenIncomingIsUnpaired('live_photo_role'),
-  keepStoredPairingWhenIncomingIsUnpaired('paired_remote_file_id'),
-];
+const KEPT_PAIRING_ASSIGNMENTS = PAIRING_COLUMNS.map(keepStoredPairingWhenIncomingIsUnpaired);
 
 const buildUpsertStatement = (pairingAssignments: string[]) => `
     INSERT INTO ${TABLE_NAME} (${COLUMNS})
