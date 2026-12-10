@@ -26,7 +26,7 @@ const makeBoundary = (startIndex: number, date: Date): GroupBoundary => ({
   startIndex,
   id: date.toDateString(),
   label: date.toDateString(),
-  syncStatus: { type: 'none' },
+  group: { id: date.toDateString(), label: date.toDateString(), photos: [] },
 });
 
 const boundaries: GroupBoundary[] = [

@@ -39,7 +39,10 @@ const MailDrawerContent = (props: DrawerContentComponentProps): JSX.Element => {
         accessibilityState={isActive ? { selected: true } : {}}
         className="flex-row items-center rounded-full px-4 py-3 mx-2"
         style={isActive ? { backgroundColor: getColor('bg-gray-5') } : undefined}
-        onPress={() => props.navigation.navigate(mailboxId)}
+        onPress={() => {
+          props.navigation.navigate(mailboxId);
+          props.navigation.closeDrawer();
+        }}
       >
         <Icon
           color={isActive ? getColor('text-primary') : getColor('text-gray-80')}
