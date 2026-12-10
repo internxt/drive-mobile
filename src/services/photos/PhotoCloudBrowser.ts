@@ -1131,16 +1131,20 @@ class PhotoCloudBrowserService {
   }
 
   /**
-   * Applies a month's delta to the local index: stores what arrived alive, forgets what arrived
-   * deleted, brings back what reappeared, and moves the month's high-water mark forward.
+   * Applies a month's delta to the local index. Deletes the cached thumbnails that changed, upserts
+   * `entries`, links each photo to the paired video found in `receivedEntries`, removes the files
+   * that arrived deleted, restores this device's photos that came back after being marked deleted,
+   * and stores the check time and the month's newest server update time.
    *
    * @param params.month - Month the changes belong to.
-   * @param params.entries - Entries to store.
-   * @param params.receivedEntries - Every live photo the delta returned, including the ones identical to the stored row.
+   * @param params.entries - Entries to write: new, changed, or still provisional in the local index.
+   * @param params.receivedEntries - Every entry built from the files the delta returned as not
+   * deleted, of any type, including the ones identical to their stored row.
    * @param params.deleted - Files the delta reported as trashed or deleted.
-   * @param params.files - Every file the delta returned, used for the new high-water mark.
-   * @param params.isCurrentDevice - Whether the month belongs to this device, which is the only
-   * one whose backup status is meaningful locally.
+   * @param params.files - Every file the delta returned, used for the month's newest server update time.
+   * @param params.isCurrentDevice - Whether the month belongs to this device. Only then are photos
+   * that came back restored.
+   * @returns Remote ids of the photos restored.
    */
   private async applyDeltaChanges(params: {
     month: PhotoMonthSyncEntry;
