@@ -221,6 +221,8 @@ const statements = {
     );
   `,
 
+  linkPhotoToPairedVideo: `UPDATE ${TABLE_NAME} SET is_live_photo = 1, live_photo_role = '${LIVE_PHOTO_ROLE.photo}', paired_remote_file_id = ? WHERE remote_file_id = ? AND (live_photo_role IS NULL OR live_photo_role = '${LIVE_PHOTO_ROLE.photo}');`,
+
   delete: `DELETE FROM ${TABLE_NAME} WHERE remote_file_id = ?;`,
   unpairPhotosOfDeletedVideo: `UPDATE ${TABLE_NAME} SET is_live_photo = 0, live_photo_role = NULL, paired_remote_file_id = NULL WHERE paired_remote_file_id = ? AND live_photo_role = '${LIVE_PHOTO_ROLE.photo}';`,
   deleteByDevice: `DELETE FROM ${TABLE_NAME} WHERE device_id = ?;`,

@@ -841,6 +841,25 @@ class PhotosLocalDB {
     );
   }
 
+  /** Links each photo to its paired video again, for the entries that are paired videos with a known photo. */
+  async linkPhotosToPairedVideos(entries: CloudAssetEntry[]): Promise<void> {
+    this.ensureOpen();
+    const pairedVideoEntries = entries.filter(
+      (entry) => entry.livePhotoRole === 'paired_video' && !!entry.pairedRemoteFileId,
+    );
+    if (pairedVideoEntries.length === 0) {
+      return;
+    }
+    await sqliteService.transaction(DB_NAME, async (tx) => {
+      for (const entry of pairedVideoEntries) {
+        await tx.executeSql(cloudAssetTable.statements.linkPhotoToPairedVideo, [
+          entry.remoteFileId,
+          entry.pairedRemoteFileId,
+        ]);
+      }
+    });
+  }
+
   async getCloudAssetById(remoteFileId: string): Promise<CloudAssetEntry | null> {
     const row = await sqliteService.getFirstAsync<CloudAssetRow>(DB_NAME, cloudAssetTable.statements.getById, [
       remoteFileId,

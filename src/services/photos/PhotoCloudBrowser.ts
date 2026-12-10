@@ -1155,6 +1155,7 @@ class PhotoCloudBrowserService {
 
     await this.evictStaleThumbnailCacheFiles(entries);
     await this.localDB.upsertCloudAssets(entries);
+    await this.localDB.linkPhotosToPairedVideos(entries);
 
     for (const file of deleted) {
       await this.localDB.markCloudDeleted(file.uuid);

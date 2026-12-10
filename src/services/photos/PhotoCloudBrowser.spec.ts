@@ -29,6 +29,7 @@ jest.mock('./database/photosLocalDB', () => ({
     markMonthFullySynced: jest.fn().mockResolvedValue(undefined),
     upsertCloudAsset: jest.fn(),
     upsertCloudAssets: jest.fn(),
+    linkPhotosToPairedVideos: jest.fn().mockResolvedValue(undefined),
     getCloudAssetRemoteIdsByDeviceAndMonth: jest.fn(),
     getSyncedRemoteIdsByCreationMonth: jest.fn(),
     getCloudDeletedRemoteIdsByCreationMonth: jest.fn().mockResolvedValue(new Set()),
@@ -1843,6 +1844,25 @@ describe('PhotoCloudBrowser delta sync', () => {
     expect(report?.entries[0]).toEqual(
       expect.objectContaining({ isLivePhoto: true, livePhotoRole: 'photo', pairedRemoteFileId: 'video-uuid' }),
     );
+  });
+
+  test('when a delta brings only the video of a stored photo, then the photos are linked to their paired videos with the delta entries', async () => {
+    setupDeltaMonth();
+    mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([makeStoredAsset('photo-uuid', 'IMG_0042')]);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({
+      files: [makeDeltaFile('video-uuid', 'IMG_0042.livephoto', { type: 'mov' })],
+      nextCursor: null,
+    });
+
+    await photoCloudBrowser.syncMonthChanges(thisMonth);
+
+    expect(mockPhotosLocalDB.linkPhotosToPairedVideos).toHaveBeenCalledWith([
+      expect.objectContaining({
+        remoteFileId: 'video-uuid',
+        livePhotoRole: 'paired_video',
+        pairedRemoteFileId: 'photo-uuid',
+      }),
+    ]);
   });
 
   test('when a burst member arrives and its representative is already stored from an earlier cycle, then it joins that group', async () => {

@@ -1,6 +1,7 @@
 import sqliteService from '../../SqliteService';
 import { PhotosDatabaseClosedError } from '../errors';
 import { photosLocalDB } from './photosLocalDB';
+import type { CloudAssetEntry } from './photosLocalDB';
 import cloudAssetTable from './tables/cloud_asset';
 import photoDayFolderTable from './tables/photo_day_folder';
 import photoMonthSyncTable from './tables/photo_month_sync';
@@ -974,6 +975,30 @@ describe('photosLocalDB cloud asset methods', () => {
       [cloudAssetTable.statements.unpairPhotosOfDeletedVideo, ['remote-1']],
       [cloudAssetTable.statements.delete, ['remote-1']],
     ]);
+  });
+
+  test('when a delta restores only the video of a live photo whose pairing was cleared, then the photo is linked to the video again', async () => {
+    const executeSql = jest.fn();
+    mockSqlite.transaction.mockImplementation(async (_name, scope) => {
+      await scope({ executeSql });
+    });
+
+    await photosLocalDB.linkPhotosToPairedVideos([
+      { remoteFileId: 'video-1', livePhotoRole: 'paired_video', pairedRemoteFileId: 'photo-1' } as CloudAssetEntry,
+      { remoteFileId: 'other-1', livePhotoRole: null, pairedRemoteFileId: null } as CloudAssetEntry,
+    ]);
+
+    expect(executeSql.mock.calls).toEqual([
+      [cloudAssetTable.statements.linkPhotoToPairedVideo, ['video-1', 'photo-1']],
+    ]);
+  });
+
+  test('when a delta brings no paired videos, then no photo pairing update runs', async () => {
+    await photosLocalDB.linkPhotosToPairedVideos([
+      { remoteFileId: 'other-1', livePhotoRole: null, pairedRemoteFileId: null } as CloudAssetEntry,
+    ]);
+
+    expect(mockSqlite.transaction).not.toHaveBeenCalled();
   });
 
   test('when synced remote file ids are fetched, then the result is a set of all returned ids', async () => {
