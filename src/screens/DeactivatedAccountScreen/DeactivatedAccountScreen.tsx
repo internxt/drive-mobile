@@ -12,10 +12,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import appService from 'src/services/AppService';
 import { useAppDispatch } from 'src/store/hooks';
 import { authThunks } from 'src/store/slices/auth';
-import useGetColor from 'src/hooks/useColor';
 
 export function DeactivatedAccountScreen(): JSX.Element {
-  const getColor = useGetColor();
   const dispatch = useAppDispatch();
 
   const handleGoToSignIn = () => {
@@ -34,7 +32,7 @@ export function DeactivatedAccountScreen(): JSX.Element {
         className="w-full h-full absolute"
         style={{ height: dimensions.height, width: dimensions.width }}
       />
-      <CheckCircle weight="thin" color={getColor('text-primary')} size={88} />
+      <CheckCircle weight="thin" className="text-primary" size={88} />
       <AppText medium className="text-center text-2xl mt-6">
         {strings.screens.deactivation_screen.account_deleted}
       </AppText>

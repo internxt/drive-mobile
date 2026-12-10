@@ -13,6 +13,8 @@ interface DragSelectGestureConfig {
   isSelectMode: boolean;
   photos: TimelinePhotoItem[];
   scrollY: Animated.Value;
+  fadeRangeStart: number;
+  fadeRangeEnd: number;
   flashListRef: React.RefObject<any>;
   headerHeight: number;
   numColumns: number;
@@ -25,6 +27,8 @@ export const useDragSelectGesture = ({
   isSelectMode,
   photos,
   scrollY,
+  fadeRangeStart,
+  fadeRangeEnd,
   flashListRef,
   headerHeight,
   numColumns,
@@ -193,9 +197,15 @@ export const useDragSelectGesture = ({
 
   // Merges the sync offset capture with the Animated.event driver so scrollYOffsetRef
   // is always fresh when the gesture fires.
+  const isScrollYInFadeRangeRef = useRef(true);
   const onScroll = useRef((e: any) => {
-    scrollYOffsetRef.current = e.nativeEvent.contentOffset.y;
-    scrollYAnimHandler(e);
+    const offsetY = e.nativeEvent.contentOffset.y;
+    scrollYOffsetRef.current = offsetY;
+    const isInFadeRange = offsetY >= fadeRangeStart && offsetY <= fadeRangeEnd;
+    if (isInFadeRange || isScrollYInFadeRangeRef.current) {
+      scrollYAnimHandler(e);
+    }
+    isScrollYInFadeRangeRef.current = isInFadeRange;
   }).current;
 
   return { gesture: panGesture, onContainerLayout, onScroll, scrollOffsetRef: scrollYOffsetRef };

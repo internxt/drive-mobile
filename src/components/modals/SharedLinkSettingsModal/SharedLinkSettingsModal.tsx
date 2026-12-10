@@ -14,7 +14,6 @@ import { checkIsFolder } from '../../../helpers';
 import BottomModal from '../BottomModal';
 import { GeneratingLinkModal } from '../common/GeneratingLinkModal';
 import { animations } from './animations';
-import useGetColor from 'src/hooks/useColor';
 
 export interface SharedLinkSettingsModalProps {
   isOpen: boolean;
@@ -30,7 +29,6 @@ export const SharedLinkSettingsModal: React.FC<SharedLinkSettingsModalProps> = (
   isCreatingShareLink,
 }) => {
   const { keyboardHeight, keyboardShown } = useKeyboard();
-  const getColor = useGetColor();
   const { focusedItem: item, focusedShareItem } = useAppSelector((state) => state.drive);
   const dispatch = useAppDispatch();
 
@@ -197,12 +195,12 @@ export const SharedLinkSettingsModal: React.FC<SharedLinkSettingsModalProps> = (
               <View className="flex flex-row items-center">
                 {!generatedShareLink && (
                   <View className="mr-2">
-                    <Copy color={getColor('text-white')} />
+                    <Copy className="text-white" />
                   </View>
                 )}
                 {!isProcessingLink && generatedShareLink && (
                   <View className="mr-2">
-                    <Check color={getColor('text-primary')} />
+                    <Check className="text-primary" />
                   </View>
                 )}
                 <AppText
