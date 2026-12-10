@@ -440,6 +440,7 @@ class PhotosLocalDB {
       await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.createIndexMonth);
       await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.createIndexRole);
       await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.createIndexBurstGroup);
+      await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.createIndexPairedRemoteFile);
       await sqliteService.executeSql(DB_NAME, photoMonthSyncTable.statements.createTable);
       await sqliteService.executeSql(DB_NAME, photoDayFolderTable.statements.createTable);
       await sqliteService.executeSql(DB_NAME, photoDayFolderTable.statements.createIndexMonth);

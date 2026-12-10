@@ -38,8 +38,8 @@ describe('photosLocalDB', () => {
     'paired_video_attempt_count',
   ];
   const PHOTO_MONTH_SYNC_ADDED_COLUMNS = ['last_server_updated_at', 'last_delta_check_at', 'last_full_sync_at'];
-  // 11 create table/index statements.
-  const CREATE_STATEMENT_COUNT = 11;
+  // 12 create table/index statements.
+  const CREATE_STATEMENT_COUNT = 12;
 
   const getExecutedStatements = () => mockSqlite.executeSql.mock.calls.map(([, stmt]) => stmt as string);
 
@@ -61,6 +61,7 @@ describe('photosLocalDB', () => {
     const statements = getExecutedStatements();
     expect(statements.some((s) => s.includes('CREATE TABLE IF NOT EXISTS asset_sync'))).toBe(true);
     expect(statements.some((s) => s.includes('CREATE TABLE IF NOT EXISTS cloud_asset'))).toBe(true);
+    expect(statements).toContain(cloudAssetTable.statements.createIndexPairedRemoteFile);
   });
 
   test('when a new database already has every column, then no column is added and its schema version is recorded', async () => {
@@ -581,7 +582,7 @@ describe('photosLocalDB', () => {
     const createTableCalls = statements.filter((s) => s.includes('CREATE TABLE'));
     const createIndexCalls = statements.filter((s) => s.includes('CREATE INDEX'));
     expect(createTableCalls).toHaveLength(4);
-    expect(createIndexCalls).toHaveLength(7);
+    expect(createIndexCalls).toHaveLength(8);
   });
 });
 

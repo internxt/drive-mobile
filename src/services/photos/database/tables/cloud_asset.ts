@@ -130,6 +130,7 @@ const statements = {
   createIndexMonth: `CREATE INDEX IF NOT EXISTS idx_cloud_asset_month ON ${TABLE_NAME}(device_id, folder_date);`,
   createIndexRole: `CREATE INDEX IF NOT EXISTS idx_cloud_asset_role ON ${TABLE_NAME}(live_photo_role);`,
   createIndexBurstGroup: `CREATE INDEX IF NOT EXISTS idx_cloud_asset_burst_group ON ${TABLE_NAME}(burst_group_id);`,
+  createIndexPairedRemoteFile: `CREATE INDEX IF NOT EXISTS idx_cloud_asset_paired_remote_file ON ${TABLE_NAME}(paired_remote_file_id);`,
 
   upsert: buildUpsertStatement(PLAIN_PAIRING_ASSIGNMENTS),
   upsertFromCloudListing: buildUpsertStatement(KEPT_PAIRING_ASSIGNMENTS),
