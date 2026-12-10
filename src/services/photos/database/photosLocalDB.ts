@@ -440,6 +440,7 @@ class PhotosLocalDB {
       await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.createIndexMonth);
       await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.createIndexRole);
       await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.createIndexBurstGroup);
+      await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.createIndexPairedRemoteFile);
       await sqliteService.executeSql(DB_NAME, photoMonthSyncTable.statements.createTable);
       await sqliteService.executeSql(DB_NAME, photoDayFolderTable.statements.createTable);
       await sqliteService.executeSql(DB_NAME, photoDayFolderTable.statements.createIndexMonth);
@@ -772,9 +773,8 @@ class PhotosLocalDB {
 
   // --- cloud_asset methods ---
 
-  async upsertCloudAsset(entry: CloudAssetEntry): Promise<void> {
-    this.ensureOpen();
-    await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.upsert, [
+  private buildCloudAssetUpsertParams(entry: CloudAssetEntry): (string | number | null)[] {
+    return [
       entry.remoteFileId,
       entry.deviceId,
       entry.folderDate,
@@ -802,7 +802,62 @@ class PhotosLocalDB {
       entry.burstGroupId ?? null,
       entry.uploadedAt,
       entry.isFavorite ? 1 : 0,
+    ];
+  }
+
+  async upsertCloudAsset(entry: CloudAssetEntry): Promise<void> {
+    this.ensureOpen();
+    await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.upsert, this.buildCloudAssetUpsertParams(entry));
+  }
+
+  async updateCloudAssetContentRef(
+    remoteFileId: string,
+    fileId: string,
+    bucket: string,
+    fileSize: number,
+  ): Promise<void> {
+    this.ensureOpen();
+    await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.updateContentRef, [
+      fileId,
+      bucket,
+      fileSize,
+      remoteFileId,
     ]);
+  }
+
+  /**
+   * Upserts cloud assets in bulk (see `SqliteService.executeBulk`). Keeps the stored Live Photo pairing of a photo
+   * row when the incoming row has none.
+   */
+  async upsertCloudAssets(entries: CloudAssetEntry[]): Promise<void> {
+    this.ensureOpen();
+    if (entries.length === 0) {
+      return;
+    }
+    await sqliteService.executeBulk(
+      DB_NAME,
+      cloudAssetTable.statements.upsertFromCloudListing,
+      entries.map((entry) => this.buildCloudAssetUpsertParams(entry)),
+    );
+  }
+
+  /** Links each photo to its paired video again, for the entries that are paired videos with a known photo. */
+  async linkPhotosToPairedVideos(entries: CloudAssetEntry[]): Promise<void> {
+    this.ensureOpen();
+    const pairedVideoEntries = entries.filter(
+      (entry) => entry.livePhotoRole === 'paired_video' && !!entry.pairedRemoteFileId,
+    );
+    if (pairedVideoEntries.length === 0) {
+      return;
+    }
+    await sqliteService.transaction(DB_NAME, async (tx) => {
+      for (const entry of pairedVideoEntries) {
+        await tx.executeSql(cloudAssetTable.statements.linkPhotoToPairedVideo, [
+          entry.remoteFileId,
+          entry.pairedRemoteFileId,
+        ]);
+      }
+    });
   }
 
   async getCloudAssetById(remoteFileId: string): Promise<CloudAssetEntry | null> {
@@ -917,9 +972,13 @@ class PhotosLocalDB {
     ]);
   }
 
+  /** Unpairs the Live Photos pointing to the row, then deletes it, in one transaction. */
   async deleteCloudAsset(remoteFileId: string): Promise<void> {
     this.ensureOpen();
-    await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.delete, [remoteFileId]);
+    await sqliteService.transaction(DB_NAME, async (tx) => {
+      await tx.executeSql(cloudAssetTable.statements.unpairPhotosOfDeletedVideo, [remoteFileId]);
+      await tx.executeSql(cloudAssetTable.statements.delete, [remoteFileId]);
+    });
   }
 
   async resetCloudAssets(): Promise<void> {
@@ -1019,13 +1078,17 @@ class PhotosLocalDB {
 
   /**
    * Links the uploaded video to its Live Photo. Does nothing unless the row is still a backed-up Live Photo
-   * waiting for its video.
+   * waiting for its video. Also pairs the photo's cloud index row with the video.
    */
   async markPairedVideoSynced(assetId: string, pairedVideoRemoteFileId: string): Promise<void> {
-    await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.markPairedVideoSynced, [
-      pairedVideoRemoteFileId,
-      assetId,
-    ]);
+    await sqliteService.transaction(DB_NAME, async (tx) => {
+      await tx.executeSql(assetSyncTable.statements.markPairedVideoSynced, [pairedVideoRemoteFileId, assetId]);
+      await tx.executeSql(cloudAssetTable.statements.linkPairedVideoByAssetId, [
+        pairedVideoRemoteFileId,
+        assetId,
+        pairedVideoRemoteFileId,
+      ]);
+    });
   }
 
   async addPairedVideoAttempt(assetId: string): Promise<void> {
@@ -1148,7 +1211,8 @@ class PhotosLocalDB {
    * @param params.year - Year of the month.
    * @param params.month - Month, 1-12.
    * @param params.monthFolderUuid - uuid of the month folder that was read.
-   * @param params.fullySyncedAt - When the full sync read it.
+   * @param params.fullySyncedAt - When the full sync read it; also stored as the last delta check.
+   * @param params.lastServerUpdatedAt - Newest `updatedAt` the read returned, or null if it returned none.
    */
   async markMonthFullySynced(params: {
     deviceId: string;
@@ -1156,6 +1220,7 @@ class PhotosLocalDB {
     month: number;
     monthFolderUuid: string;
     fullySyncedAt: number;
+    lastServerUpdatedAt: number | null;
   }): Promise<void> {
     this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, photoMonthSyncTable.statements.markFullySynced, [
@@ -1163,6 +1228,8 @@ class PhotosLocalDB {
       params.year,
       params.month,
       params.monthFolderUuid,
+      params.lastServerUpdatedAt,
+      params.fullySyncedAt,
       params.fullySyncedAt,
     ]);
   }

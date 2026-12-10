@@ -77,21 +77,13 @@ const buildUploadJobs = (
     ];
   });
 
-/**
- * Deletes the cached copies of the video the Live Photo had before the upload, if any, and reloads its month from
- * the cloud.
- */
-const refreshPairedVideoInCloudIndex = async (
-  deviceId: string,
-  creationTime: number | null,
-  previousPairedVideoUuid: string | null,
-): Promise<void> => {
+/** Deletes the cached copies of the video the Live Photo had before the upload, if any. */
+const evictPreviousPairedVideo = async (previousPairedVideoUuid: string | null): Promise<void> => {
   if (previousPairedVideoUuid) {
     await PhotoAssetFetchService.evictCachedPairedVideo(previousPairedVideoUuid).catch((err) =>
       logger.warn(`[Upload] Failed to delete the cached copies of ${previousPairedVideoUuid}: ${err}`),
     );
   }
-  photoCloudBrowser.queueMonthBackfill(deviceId, creationTime, 'after Live Photo video upload');
 };
 
 export const completeSyncForAsset = async (
@@ -137,8 +129,8 @@ export const completeSyncForAsset = async (
       'synced',
       uploadRefs,
     );
-    if (deviceId && status?.pairedVideoRemoteFileId) {
-      await refreshPairedVideoInCloudIndex(deviceId, status.creationTime, status.pairedVideoRemoteFileId);
+    if (status?.pairedVideoRemoteFileId) {
+      await evictPreviousPairedVideo(status.pairedVideoRemoteFileId);
     }
   } else if (status?.isLivePhoto) {
     const isSameDriveEntry = status.remoteFileId === result.photoUuid;
@@ -403,8 +395,10 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
             signal: uploadCycleAbortSignal,
             uploadPairedVideo: uploadCurrentPairedVideo,
             isQuotaExceededError,
-            onPairedVideoUploaded: ({ creationTime, previousPairedVideoUuid }) =>
-              refreshPairedVideoInCloudIndex(deviceId, creationTime, previousPairedVideoUuid),
+            onPairedVideoUploaded: async ({ creationTime, previousPairedVideoUuid }) => {
+              photoCloudBrowser.rerunMonthBackfillIfInFlight(deviceId, creationTime, 'after Live Photo video upload');
+              await evictPreviousPairedVideo(previousPairedVideoUuid);
+            },
           });
           for (let i = 0; i < livePhotoRetryResult.completedCount; i++) {
             dispatch(photosSlice.actions.incrementSessionUploadedAssets());

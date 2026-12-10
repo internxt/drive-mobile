@@ -13,11 +13,13 @@ jest.mock('src/services/drive/folder/driveFolder.service', () => ({
     getFolderDeltaChanges: jest.fn(),
   },
   FOLDER_DELTA_MAX_FOLDER_UUIDS: 31,
+  DELTA_PAGE_LIMIT: 1000,
 }));
 
 jest.mock('./photosDeviceService', () => ({
   photosDeviceService: {
     listDevices: jest.fn(),
+    listDevicesWithFallback: jest.fn(),
   },
 }));
 
@@ -26,6 +28,8 @@ jest.mock('./database/photosLocalDB', () => ({
     getMonthLastFullSyncAt: jest.fn(),
     markMonthFullySynced: jest.fn().mockResolvedValue(undefined),
     upsertCloudAsset: jest.fn(),
+    upsertCloudAssets: jest.fn(),
+    linkPhotosToPairedVideos: jest.fn().mockResolvedValue(undefined),
     getCloudAssetRemoteIdsByDeviceAndMonth: jest.fn(),
     getSyncedRemoteIdsByCreationMonth: jest.fn(),
     getCloudDeletedRemoteIdsByCreationMonth: jest.fn().mockResolvedValue(new Set()),
@@ -79,6 +83,7 @@ const makeFile = (
     uuid,
     plainName,
     name: plainName,
+    folderUuid: 'day-uuid',
     size: 1024,
     createdAt: '2024-06-15T12:00:00.000Z',
     thumbnails,
@@ -90,12 +95,12 @@ const setupMonthFetch = (...files: unknown[]) => {
     .mockResolvedValueOnce({ folders: [makeFolder('year-uuid', '2024')] })
     .mockResolvedValueOnce({ folders: [makeFolder('month-uuid', '06')] })
     .mockResolvedValueOnce({ folders: [makeFolder('day-uuid', '15')] });
-  mockFolderService.getFolderContentByUuid.mockResolvedValueOnce({ files } as never);
+  mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({ files, nextCursor: null } as never);
 };
 
 const upsertedEntry = (remoteFileId: string) =>
-  mockPhotosLocalDB.upsertCloudAsset.mock.calls
-    .map(([entry]) => entry)
+  mockPhotosLocalDB.upsertCloudAssets.mock.calls
+    .flatMap(([entries]) => entries)
     .find((entry) => entry.remoteFileId === remoteFileId);
 
 const fetchJune2024 = () =>
@@ -123,7 +128,15 @@ afterEach(async () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockDeviceService.listDevicesWithFallback.mockReset();
+  mockDeviceService.listDevicesWithFallback.mockImplementation(async () => ({
+    devices: (await mockDeviceService.listDevices())
+      .filter((device) => device.status === 'EXISTS')
+      .map((device) => ({ uuid: device.uuid })),
+    isFromNetwork: true,
+  }));
   mockPhotosLocalDB.upsertCloudAsset.mockResolvedValue(undefined);
+  mockPhotosLocalDB.upsertCloudAssets.mockResolvedValue(undefined);
   mockPhotosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth.mockResolvedValue(new Set());
   mockPhotosLocalDB.getSyncedRemoteIdsByCreationMonth.mockResolvedValue(new Set());
   mockPhotosLocalDB.getCloudDeletedRemoteIdsByCreationMonth.mockResolvedValue(new Set());
@@ -143,7 +156,7 @@ beforeEach(() => {
   mockFolderService.getFolderFolders.mockReset();
   mockFolderService.getFolderFolders.mockResolvedValue({ folders: [] } as never);
   mockFolderService.getFolderContentByUuid.mockReset();
-  mockFolderService.getFolderContentByUuid.mockResolvedValue({ files: [] } as never);
+  mockFolderService.getFolderDeltaChanges.mockResolvedValue({ files: [], nextCursor: null } as never);
   mockFolderService.getFolderDeltaChanges.mockReset();
   mockFolderService.getFolderDeltaChanges.mockResolvedValue({ files: [], nextCursor: null });
   mockFileSystemService.unlinkIfExists.mockResolvedValue(true);
@@ -153,9 +166,9 @@ describe('PhotoCloudBrowser.listDeviceFolders', () => {
   test('when the device service returns no devices, then an empty list is returned without calling the drive API', async () => {
     mockDeviceService.listDevices.mockResolvedValueOnce([]);
 
-    const result = await photoCloudBrowser.listDeviceFolders();
+    const result = await photoCloudBrowser.listDeviceFolders(undefined);
 
-    expect(result).toEqual([]);
+    expect(result.devices).toEqual([]);
     expect(mockFolderService.getFolderFolders).not.toHaveBeenCalled();
   });
 
@@ -165,9 +178,9 @@ describe('PhotoCloudBrowser.listDeviceFolders', () => {
       makeDevice('d2-uuid', 'Internxt iPad'),
     ]);
 
-    const result = await photoCloudBrowser.listDeviceFolders();
+    const result = await photoCloudBrowser.listDeviceFolders(undefined);
 
-    expect(result).toEqual([{ uuid: 'd1-uuid' }, { uuid: 'd2-uuid' }]);
+    expect(result.devices).toEqual([{ uuid: 'd1-uuid' }, { uuid: 'd2-uuid' }]);
   });
 
   test('when the device service returns a deleted device, then it is excluded from the list', async () => {
@@ -176,10 +189,10 @@ describe('PhotoCloudBrowser.listDeviceFolders', () => {
       makeDevice('d2-uuid', 'Old Phone', 'DELETED'),
     ]);
 
-    const result = await photoCloudBrowser.listDeviceFolders();
+    const result = await photoCloudBrowser.listDeviceFolders(undefined);
 
-    expect(result).toHaveLength(1);
-    expect(result[0].uuid).toBe('d1-uuid');
+    expect(result.devices).toHaveLength(1);
+    expect(result.devices[0].uuid).toBe('d1-uuid');
   });
 });
 
@@ -529,6 +542,42 @@ describe('PhotoCloudBrowser month backfill coalescing', () => {
   });
 });
 
+describe('PhotoCloudBrowser.rerunMonthBackfillIfInFlight', () => {
+  const JUNE_2024_CREATION_TIME = new Date(2024, 5, 15).getTime();
+
+  test('when a backfill of that month is already running and a rerun is requested, then the month is read again once after it finishes', async () => {
+    let resolveFirstFetch!: (count: number) => void;
+    const firstFetch = new Promise<number>((resolve) => {
+      resolveFirstFetch = resolve;
+    });
+    const fetchMonthSpy = jest
+      .spyOn(photoCloudBrowser, 'fetchMonth')
+      .mockReturnValueOnce(firstFetch)
+      .mockResolvedValue(0);
+    photoCloudBrowser.queueMonthBackfill('device-1', JUNE_2024_CREATION_TIME, 'test');
+
+    photoCloudBrowser.rerunMonthBackfillIfInFlight('device-1', JUNE_2024_CREATION_TIME, 'test');
+    photoCloudBrowser.rerunMonthBackfillIfInFlight('device-1', JUNE_2024_CREATION_TIME, 'test');
+    expect(fetchMonthSpy).toHaveBeenCalledTimes(1);
+
+    resolveFirstFetch(0);
+    await flushBackgroundBackfills();
+
+    expect(fetchMonthSpy).toHaveBeenCalledTimes(2);
+    fetchMonthSpy.mockRestore();
+  });
+
+  test('when no backfill of that month is running and a rerun is requested, then nothing is read', async () => {
+    const fetchMonthSpy = jest.spyOn(photoCloudBrowser, 'fetchMonth').mockResolvedValue(0);
+
+    photoCloudBrowser.rerunMonthBackfillIfInFlight('device-1', JUNE_2024_CREATION_TIME, 'test');
+    await flushBackgroundBackfills();
+
+    expect(fetchMonthSpy).not.toHaveBeenCalled();
+    fetchMonthSpy.mockRestore();
+  });
+});
+
 describe('PhotoCloudBrowser.deleteAssetSyncPreservingCloudVisibility', () => {
   test('when the cloud index has no entry for the backed-up photo, then a minimal cloud entry is created before the sync row is removed', async () => {
     mockPhotosLocalDB.getStatus.mockResolvedValueOnce(makeAssetSyncEntry());
@@ -703,7 +752,7 @@ describe('PhotoCloudBrowser.fetchMonth', () => {
       .mockResolvedValueOnce({ folders: [monthFolder] })
       .mockResolvedValueOnce({ folders: [dayFolder] });
 
-    mockFolderService.getFolderContentByUuid.mockResolvedValueOnce({ files: [file] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({ files: [file], nextCursor: null } as never);
 
     await photoCloudBrowser.fetchMonth({
       deviceId: 'd1-uuid',
@@ -712,16 +761,18 @@ describe('PhotoCloudBrowser.fetchMonth', () => {
       month: 6,
     });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(1);
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({
-        remoteFileId: 'file-uuid',
-        deviceId: 'd1-uuid',
-        fileName: 'IMG_20240615_120000.jpg',
-        thumbnailBucketId: 'bucket-1',
-        thumbnailBucketFile: 'file-1',
-        thumbnailType: 'jpg',
-      }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledTimes(1);
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          remoteFileId: 'file-uuid',
+          deviceId: 'd1-uuid',
+          fileName: 'IMG_20240615_120000.jpg',
+          thumbnailBucketId: 'bucket-1',
+          thumbnailBucketFile: 'file-1',
+          thumbnailType: 'jpg',
+        }),
+      ]),
     );
   });
 
@@ -751,7 +802,7 @@ describe('PhotoCloudBrowser.fetchMonth', () => {
       month: 6,
     });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.upsertCloudAssets).not.toHaveBeenCalled();
   });
 
   test('when a cloud file has several thumbnails, then the most recently created one is used', async () => {
@@ -765,8 +816,8 @@ describe('PhotoCloudBrowser.fetchMonth', () => {
 
     await photoCloudBrowser.fetchMonth({ deviceId: 'd1-uuid', deviceFolderUuid: 'd1-uuid', year: 2024, month: 6 });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ thumbnailBucketFile: 'new-thumb' }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ thumbnailBucketFile: 'new-thumb' })]),
     );
   });
 
@@ -781,8 +832,8 @@ describe('PhotoCloudBrowser.fetchMonth', () => {
 
     await photoCloudBrowser.fetchMonth({ deviceId: 'd1-uuid', deviceFolderUuid: 'd1-uuid', year: 2024, month: 6 });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ thumbnailBucketFile: 'thumb-9' }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ thumbnailBucketFile: 'thumb-9' })]),
     );
   });
 
@@ -792,8 +843,10 @@ describe('PhotoCloudBrowser.fetchMonth', () => {
 
     await photoCloudBrowser.fetchMonth({ deviceId: 'd1-uuid', deviceFolderUuid: 'd1-uuid', year: 2024, month: 6 });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ thumbnailBucketId: null, thumbnailBucketFile: null, thumbnailType: null }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ thumbnailBucketId: null, thumbnailBucketFile: null, thumbnailType: null }),
+      ]),
     );
   });
 
@@ -834,7 +887,7 @@ describe('PhotoCloudBrowser.fetchMonth', () => {
       .mockResolvedValueOnce({ folders: [monthFolder] })
       .mockResolvedValueOnce({ folders: [dayFolder] });
 
-    mockFolderService.getFolderContentByUuid.mockResolvedValueOnce({ files: [fileA, fileB] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({ files: [fileA, fileB], nextCursor: null } as never);
 
     const result = await photoCloudBrowser.fetchMonth({
       deviceId: 'd1-uuid',
@@ -853,7 +906,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.upsertCloudAssets).not.toHaveBeenCalled();
     expect(mockPhotosLocalDB.getMonthLastFullSyncAt).not.toHaveBeenCalled();
   });
 
@@ -870,11 +923,11 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [monthA, monthB] } as never)
       .mockResolvedValueOnce({ folders: [day] } as never)
       .mockResolvedValueOnce({ folders: [day] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValue({ files: [file] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValue({ files: [file], nextCursor: null } as never);
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(2);
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledTimes(2);
   });
 
   test('when the database closes during a full sync, then the remaining months are not processed and no warning is logged', async () => {
@@ -887,10 +940,11 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [makeFolder('year-uuid', '2024')] } as never)
       .mockResolvedValueOnce({ folders: months } as never)
       .mockResolvedValue({ folders: [makeFolder('day-uuid', '15')] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValue({
+    mockFolderService.getFolderDeltaChanges.mockResolvedValue({
       files: [makeFile('file-uuid', 'photo.jpg')],
+      nextCursor: null,
     } as never);
-    mockPhotosLocalDB.upsertCloudAsset.mockRejectedValue(new PhotosDatabaseClosedError());
+    mockPhotosLocalDB.upsertCloudAssets.mockRejectedValue(new PhotosDatabaseClosedError());
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
@@ -957,10 +1011,13 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [m1, m2, m3] } as never)
       .mockResolvedValue({ folders: [] } as never);
 
-    await photoCloudBrowser.syncAllHistory({ isCancelled: () => true, currentDeviceId: undefined });
+    await photoCloudBrowser.syncAllHistory({
+      isCancelled: jest.fn().mockReturnValueOnce(false).mockReturnValue(true),
+      currentDeviceId: undefined,
+    });
 
     expect(mockPhotosLocalDB.getMonthLastFullSyncAt).not.toHaveBeenCalled();
-    expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.upsertCloudAssets).not.toHaveBeenCalled();
   });
 
   test('when a discovered month is still within TTL, then it is skipped without listing day folders', async () => {
@@ -976,11 +1033,11 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [year] } as never)
       .mockResolvedValueOnce({ folders: [m1, m2] } as never)
       .mockResolvedValueOnce({ folders: [day] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValueOnce({ files: [file] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({ files: [file], nextCursor: null } as never);
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(1);
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledTimes(1);
     expect(mockFolderService.getFolderFolders).toHaveBeenCalledTimes(3);
   });
 
@@ -995,7 +1052,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [year] } as never)
       .mockResolvedValueOnce({ folders: months } as never)
       .mockResolvedValue({ folders: [day] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValue({ files: [file] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValue({ files: [file], nextCursor: null } as never);
 
     const onMonthFetched = jest.fn();
     await photoCloudBrowser.syncAllHistory({ onMonthFetched, currentDeviceId: undefined });
@@ -1015,11 +1072,11 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [year] } as never)
       .mockResolvedValueOnce({ folders: [month] } as never)
       .mockResolvedValueOnce({ folders: [day] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValueOnce({ files: [file] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({ files: [file], nextCursor: null } as never);
 
     await photoCloudBrowser.syncAllHistory({ force: true, currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(1);
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledTimes(1);
   });
 
   test('when a month fetch finds a previously known file missing from the cloud, then it is marked as deleted from the cloud', async () => {
@@ -1036,13 +1093,89 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [year] } as never)
       .mockResolvedValueOnce({ folders: [month] } as never)
       .mockResolvedValueOnce({ folders: [day] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValueOnce({ files: [file] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({ files: [file], nextCursor: null } as never);
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
     expect(mockPhotosLocalDB.markCloudDeleted).toHaveBeenCalledTimes(1);
     expect(mockPhotosLocalDB.markCloudDeleted).toHaveBeenCalledWith('deleted-file-uuid');
     expect(mockPhotosLocalDB.deleteCloudAsset).toHaveBeenCalledWith('deleted-file-uuid');
+  });
+
+  const SYNC_STARTED_AT = '2024-07-01T10:00:00.500Z';
+
+  const runFullReadOfMonthWithPhotoUpdatedAt = async (photoUpdatedAt: string): Promise<void> => {
+    const dateNowSpy = jest.spyOn(Date, 'now').mockReturnValue(new Date(SYNC_STARTED_AT).getTime());
+    mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
+    mockPhotosLocalDB.getMonthLastFullSyncAt.mockResolvedValue(null);
+    setupMonthFetch(makeFile('file-uuid', 'photo.jpg', undefined, { updatedAt: photoUpdatedAt }));
+
+    try {
+      await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
+    } finally {
+      dateNowSpy.mockRestore();
+    }
+  };
+
+  test('when a photo in the month changed after the sync started, then the month is remembered as read only up to the start of the sync', async () => {
+    await runFullReadOfMonthWithPhotoUpdatedAt('2024-07-01T10:05:00.000Z');
+
+    expect(mockPhotosLocalDB.markMonthFullySynced).toHaveBeenCalledWith(
+      expect.objectContaining({ lastServerUpdatedAt: new Date('2024-07-01T10:00:00.000Z').getTime() }),
+    );
+  });
+
+  test('when every photo in the month is older than the sync, then the month is remembered as read up to its newest photo', async () => {
+    await runFullReadOfMonthWithPhotoUpdatedAt('2024-06-20T08:00:00.000Z');
+
+    expect(mockPhotosLocalDB.markMonthFullySynced).toHaveBeenCalledWith(
+      expect.objectContaining({ lastServerUpdatedAt: new Date('2024-06-20T08:00:00.000Z').getTime() }),
+    );
+  });
+
+  test('when removing the photos deleted in the cloud fails during a full month read, then the month is not recorded as read', async () => {
+    mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
+    mockPhotosLocalDB.getMonthLastFullSyncAt.mockResolvedValue(null);
+    mockPhotosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth.mockResolvedValue(new Set(['missing-file-uuid']));
+    mockPhotosLocalDB.markCloudDeleted.mockRejectedValueOnce(new Error('database failure'));
+    setupMonthFetch(makeFile('file-uuid', 'photo.jpg'));
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined }).catch(() => undefined);
+
+    expect(mockPhotosLocalDB.markCloudDeleted).toHaveBeenCalled();
+    expect(mockPhotosLocalDB.markMonthFullySynced).not.toHaveBeenCalled();
+  });
+
+  test('when a full month read finishes, then deleted photos are cleaned up before the month is recorded as read', async () => {
+    mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
+    mockPhotosLocalDB.getMonthLastFullSyncAt.mockResolvedValue(null);
+    mockPhotosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth.mockResolvedValue(new Set(['missing-file-uuid']));
+    setupMonthFetch(makeFile('file-uuid', 'photo.jpg'));
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
+
+    const cleanupOrder = mockPhotosLocalDB.markCloudDeleted.mock.invocationCallOrder[0];
+    const recordedOrder = mockPhotosLocalDB.markMonthFullySynced.mock.invocationCallOrder[0];
+    expect(cleanupOrder).toBeLessThan(recordedOrder);
+  });
+
+  test("when a full month read finds a photo outside the month's day folders, then the month is neither cleaned up nor recorded as read", async () => {
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
+    mockPhotosLocalDB.getMonthLastFullSyncAt.mockResolvedValue(null);
+    mockPhotosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth.mockResolvedValue(new Set(['stray-file-uuid']));
+    setupMonthFetch(
+      makeFile('file-uuid', 'photo.jpg'),
+      makeFile('stray-file-uuid', 'stray.jpg', undefined, { folderUuid: 'other-folder-uuid' }),
+    );
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
+
+    expect(upsertedEntry('file-uuid')).toBeDefined();
+    expect(mockPhotosLocalDB.markCloudDeleted).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.markMonthFullySynced).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalled();
+    warnSpy.mockRestore();
   });
 
   test('when a sync cycle starts with milliseconds on the clock, then known ids are read with the cycle start truncated to the second and the missing one is marked as deleted from the cloud', async () => {
@@ -1056,8 +1189,9 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [makeFolder('y-uuid', '2024')] } as never)
       .mockResolvedValueOnce({ folders: [makeFolder('m-uuid', '06')] } as never)
       .mockResolvedValueOnce({ folders: [makeFolder('day-uuid', '15')] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValueOnce({
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({
       files: [makeFile('file-uuid', 'photo.jpg')],
+      nextCursor: null,
     } as never);
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
@@ -1084,7 +1218,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [year] } as never)
       .mockResolvedValueOnce({ folders: [month] } as never)
       .mockResolvedValueOnce({ folders: [day] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValueOnce({ files: [file] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({ files: [file], nextCursor: null } as never);
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
@@ -1121,7 +1255,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [year] } as never)
       .mockResolvedValueOnce({ folders: [month] } as never)
       .mockResolvedValueOnce({ folders: [day] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValueOnce({ files: [] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({ files: [], nextCursor: null } as never);
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: 'd1-uuid' });
 
@@ -1141,7 +1275,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [year] } as never)
       .mockResolvedValueOnce({ folders: [month] } as never)
       .mockResolvedValueOnce({ folders: [day] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValueOnce({ files: [file] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({ files: [file], nextCursor: null } as never);
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: 'd1-uuid' });
 
@@ -1185,7 +1319,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [year] } as never)
       .mockResolvedValueOnce({ folders: [month] } as never)
       .mockResolvedValueOnce({ folders: [day] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValueOnce({ files: [] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({ files: [], nextCursor: null } as never);
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: 'd1-uuid' });
 
@@ -1211,7 +1345,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [year] } as never)
       .mockResolvedValueOnce({ folders: [month] } as never)
       .mockResolvedValueOnce({ folders: [day] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValueOnce({ files: [file] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({ files: [file], nextCursor: null } as never);
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
@@ -1241,7 +1375,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [year] } as never)
       .mockResolvedValueOnce({ folders: [month] } as never)
       .mockResolvedValueOnce({ folders: [day] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValueOnce({ files: [file] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({ files: [file], nextCursor: null } as never);
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: 'd1-uuid' });
 
@@ -1283,7 +1417,10 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
     mockPhotosLocalDB.getCloudAssetMonthsByDevice.mockResolvedValue([{ year: 2024, month: 6 }]);
     mockFolderService.getFolderFolders.mockResolvedValueOnce({ folders: [] } as never);
 
-    await photoCloudBrowser.syncAllHistory({ currentDeviceId: 'd1-uuid', isCancelled: () => true });
+    await photoCloudBrowser.syncAllHistory({
+      currentDeviceId: 'd1-uuid',
+      isCancelled: jest.fn().mockReturnValueOnce(false).mockReturnValue(true),
+    });
 
     expect(mockPhotosLocalDB.resetSyncedToPending).not.toHaveBeenCalled();
     expect(mockPhotosLocalDB.markCloudDeleted).not.toHaveBeenCalled();
@@ -1320,7 +1457,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [year] } as never)
       .mockResolvedValueOnce({ folders: [month] } as never)
       .mockResolvedValueOnce({ folders: [day] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValueOnce({ files: [file] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({ files: [file], nextCursor: null } as never);
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
@@ -1341,7 +1478,7 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [monthWithFiles, monthEmpty] } as never)
       .mockResolvedValueOnce({ folders: [day] } as never)
       .mockResolvedValueOnce({ folders: [] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValueOnce({ files: [file] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({ files: [file], nextCursor: null } as never);
 
     const onMonthFetched = jest.fn();
     await photoCloudBrowser.syncAllHistory({ onMonthFetched, currentDeviceId: undefined });
@@ -1422,12 +1559,43 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
       .mockResolvedValueOnce({ folders: [month] } as never)
       .mockResolvedValueOnce({ folders: [month] } as never)
       .mockResolvedValue({ folders: [day] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValue({ files: [file] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValue({ files: [file], nextCursor: null } as never);
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(2);
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledTimes(2);
     expect(mockPhotosLocalDB.resetSyncedToPending).not.toHaveBeenCalled();
+  });
+
+  test('when the device list comes from the cache, then months are read but no device purge, reset to pending or month reconciliation happens', async () => {
+    mockDeviceService.listDevicesWithFallback.mockResolvedValueOnce({
+      devices: [{ uuid: 'other-uuid' }],
+      isFromNetwork: false,
+    });
+    mockPhotosLocalDB.getDistinctCloudAssetDeviceIds.mockResolvedValue(['current-uuid', 'other-uuid']);
+    mockFolderService.getFolderFolders.mockResolvedValue({ folders: [] } as never);
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: 'current-uuid' });
+
+    expect(mockFolderService.getFolderFolders).toHaveBeenCalledWith('other-uuid', 0, 50);
+    expect(mockPhotosLocalDB.deleteDeviceData).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.resetSyncedToPending).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.getCloudAssetMonthsByDevice).not.toHaveBeenCalled();
+  });
+
+  test('when the device list is empty and comes from the cache, then the sync ends without resetting anything', async () => {
+    mockDeviceService.listDevicesWithFallback.mockResolvedValueOnce({ devices: [], isFromNetwork: false });
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: 'current-uuid' });
+
+    expect(mockFolderService.getFolderFolders).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.resetSyncedToPending).not.toHaveBeenCalled();
+  });
+
+  test('when photos are turned off before the full history sync starts, then the device list is not requested', async () => {
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: 'd1-uuid', isCancelled: () => true });
+
+    expect(mockDeviceService.listDevicesWithFallback).not.toHaveBeenCalled();
   });
 });
 
@@ -1438,7 +1606,7 @@ describe('PhotoCloudBrowser folder tracking for the delta sync', () => {
       .mockResolvedValueOnce({ folders: [makeFolder('y-uuid', '2024')] } as never)
       .mockResolvedValueOnce({ folders: [makeFolder('m1-uuid', '06'), makeFolder('m2-uuid', '05')] } as never)
       .mockResolvedValue({ folders: [] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValue({ files: [] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValue({ files: [], nextCursor: null } as never);
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
@@ -1471,7 +1639,7 @@ describe('PhotoCloudBrowser folder tracking for the delta sync', () => {
       .mockResolvedValueOnce({
         folders: [makeFolder('day-15-uuid', '15'), makeFolder('day-16-uuid', '16')],
       } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValue({ files: [] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValue({ files: [], nextCursor: null } as never);
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
@@ -1487,7 +1655,7 @@ describe('PhotoCloudBrowser folder tracking for the delta sync', () => {
       .mockResolvedValueOnce({ folders: [makeFolder('y-uuid', '2024')] } as never)
       .mockResolvedValueOnce({ folders: [makeFolder('m1-uuid', '06')] } as never)
       .mockResolvedValueOnce({ folders: [makeFolder('odd-uuid', 'not-a-day')] } as never);
-    mockFolderService.getFolderContentByUuid.mockResolvedValue({ files: [] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValue({ files: [], nextCursor: null } as never);
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
@@ -1624,7 +1792,7 @@ describe('PhotoCloudBrowser delta sync', () => {
     const report = await photoCloudBrowser.syncMonthChanges(thisMonth);
 
     expect(report?.entries).toEqual([]);
-    expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith([]);
     expect(mockPhotosLocalDB.markCloudDeleted).not.toHaveBeenCalled();
   });
 
@@ -1688,6 +1856,58 @@ describe('PhotoCloudBrowser delta sync', () => {
     expect(report?.entries[0]).toEqual(
       expect.objectContaining({ isLivePhoto: true, livePhotoRole: 'photo', pairedRemoteFileId: 'video-uuid' }),
     );
+  });
+
+  test('when a delta brings only the video of a stored photo, then the photos are linked to their paired videos with the delta entries', async () => {
+    setupDeltaMonth();
+    mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([makeStoredAsset('photo-uuid', 'IMG_0042')]);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({
+      files: [makeDeltaFile('video-uuid', 'IMG_0042.livephoto', { type: 'mov' })],
+      nextCursor: null,
+    });
+
+    await photoCloudBrowser.syncMonthChanges(thisMonth);
+
+    expect(mockPhotosLocalDB.linkPhotosToPairedVideos).toHaveBeenCalledWith([
+      expect.objectContaining({
+        remoteFileId: 'video-uuid',
+        livePhotoRole: 'paired_video',
+        pairedRemoteFileId: 'photo-uuid',
+      }),
+    ]);
+  });
+
+  test('when writing the delta fails and the same delta comes back with the video already stored, then the photo is still relinked', async () => {
+    const storedPhoto = makeStoredAsset('photo-uuid', 'IMG_0042');
+    const videoDelta = {
+      files: [makeDeltaFile('video-uuid', 'IMG_0042.livephoto', { type: 'mov' })],
+      nextCursor: null,
+    };
+    setupDeltaMonth();
+    mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([storedPhoto]);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce(videoDelta);
+    mockPhotosLocalDB.linkPhotosToPairedVideos.mockRejectedValueOnce(new Error('write failed'));
+
+    await expect(photoCloudBrowser.syncMonthChanges(thisMonth)).rejects.toThrow('write failed');
+
+    const [[firstWrittenEntries]] = mockPhotosLocalDB.upsertCloudAssets.mock.calls.slice(-1);
+    const storedVideo = { ...firstWrittenEntries[0], discoveredAt: 1 };
+    mockPhotosLocalDB.upsertCloudAssets.mockClear();
+    mockPhotosLocalDB.linkPhotosToPairedVideos.mockClear();
+    setupDeltaMonth();
+    mockPhotosLocalDB.getCloudAssetsByFolderUuids.mockResolvedValue([storedPhoto, storedVideo]);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce(videoDelta);
+
+    await photoCloudBrowser.syncMonthChanges(thisMonth);
+
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith([]);
+    expect(mockPhotosLocalDB.linkPhotosToPairedVideos).toHaveBeenCalledWith([
+      expect.objectContaining({
+        remoteFileId: 'video-uuid',
+        livePhotoRole: 'paired_video',
+        pairedRemoteFileId: 'photo-uuid',
+      }),
+    ]);
   });
 
   test('when a burst member arrives and its representative is already stored from an earlier cycle, then it joins that group', async () => {
@@ -1813,7 +2033,7 @@ describe('PhotoCloudBrowser delta sync', () => {
     await expect(photoCloudBrowser.syncMonthChanges({ ...thisMonth, lastServerUpdatedAt })).rejects.toThrow();
 
     expect(mockFolderService.getFolderDeltaChanges).toHaveBeenLastCalledWith(
-      expect.objectContaining({ folderUuids: ['day-uuid-new'], updatedAt: undefined }),
+      expect.objectContaining({ folderUuids: ['day-uuid-new'], updatedAt: new Date(0).toISOString() }),
     );
     expect(mockPhotosLocalDB.upsertDayFolders).not.toHaveBeenCalled();
 
@@ -1821,7 +2041,7 @@ describe('PhotoCloudBrowser delta sync', () => {
     await photoCloudBrowser.syncMonthChanges({ ...thisMonth, lastServerUpdatedAt });
 
     expect(mockFolderService.getFolderDeltaChanges).toHaveBeenLastCalledWith(
-      expect.objectContaining({ folderUuids: ['day-uuid-new'], updatedAt: undefined }),
+      expect.objectContaining({ folderUuids: ['day-uuid-new'], updatedAt: new Date(0).toISOString() }),
     );
   });
 
@@ -1915,7 +2135,7 @@ describe('PhotoCloudBrowser delta sync', () => {
     );
     const newFolderRequest = requests.find((params) => params.folderUuids.includes('day-uuid-new'));
     expect(newFolderRequest?.folderUuids).toEqual(['day-uuid-new']);
-    expect(newFolderRequest?.updatedAt).toBeUndefined();
+    expect(newFolderRequest?.updatedAt).toBe(new Date(0).toISOString());
   });
 
   test('when the month folder no longer exists, then no delta is asked for and the month is left to the full sync', async () => {
@@ -1993,6 +2213,45 @@ describe('PhotoCloudBrowser delta sync', () => {
     expect(mockFolderService.getFolderDeltaChanges).not.toHaveBeenCalled();
   });
 
+  test('when a recent month was checked after the given time, then the delta skips it', async () => {
+    mockDeviceService.listDevices.mockResolvedValue([makeDevice('d1-uuid', 'Device 1')] as never);
+    mockPhotosLocalDB.getMonthSyncEntriesByDevice.mockResolvedValue([{ ...thisMonth, lastDeltaCheckAt: Date.now() }]);
+    setupDeltaMonth();
+
+    await photoCloudBrowser.syncDeltaChanges({ currentDeviceId: 'd1-uuid', skipMonthsCheckedSince: Date.now() - 1000 });
+
+    expect(mockFolderService.getFolderDeltaChanges).not.toHaveBeenCalled();
+  });
+
+  test('when a recent month was checked before the given time, then the delta still checks it', async () => {
+    mockDeviceService.listDevices.mockResolvedValue([makeDevice('d1-uuid', 'Device 1')] as never);
+    mockPhotosLocalDB.getMonthSyncEntriesByDevice.mockResolvedValue([
+      { ...thisMonth, lastDeltaCheckAt: Date.now() - 60_000 },
+    ]);
+    setupDeltaMonth();
+
+    await photoCloudBrowser.syncDeltaChanges({ currentDeviceId: 'd1-uuid', skipMonthsCheckedSince: Date.now() - 1000 });
+
+    expect(mockFolderService.getFolderDeltaChanges).toHaveBeenCalledTimes(1);
+  });
+
+  test('when photos are turned off before the recent-changes check starts, then the device list is not requested', async () => {
+    await photoCloudBrowser.syncDeltaChanges({ currentDeviceId: 'd1-uuid', isCancelled: () => true });
+
+    expect(mockDeviceService.listDevicesWithFallback).not.toHaveBeenCalled();
+    expect(mockFolderService.getFolderDeltaChanges).not.toHaveBeenCalled();
+  });
+
+  test('when no time is given, then a recent month checked moments ago is still checked', async () => {
+    mockDeviceService.listDevices.mockResolvedValue([makeDevice('d1-uuid', 'Device 1')] as never);
+    mockPhotosLocalDB.getMonthSyncEntriesByDevice.mockResolvedValue([{ ...thisMonth, lastDeltaCheckAt: Date.now() }]);
+    setupDeltaMonth();
+
+    await photoCloudBrowser.syncDeltaChanges({ currentDeviceId: 'd1-uuid' });
+
+    expect(mockFolderService.getFolderDeltaChanges).toHaveBeenCalledTimes(1);
+  });
+
   test('when several devices have months due, then the current device and the newest month are checked first', async () => {
     const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     mockDeviceService.listDevices.mockResolvedValue([
@@ -2050,15 +2309,20 @@ describe('PhotoCloudBrowser full sync resilience', () => {
 
   test('when one month cannot be read, then the other months are still refreshed', async () => {
     setupTwoMonths();
-    mockFolderService.getFolderContentByUuid.mockImplementation((folderUuid: string) => {
-      if (folderUuid === 'day-06-uuid') return Promise.reject(new Error('Request failed with status code 502'));
-      return Promise.resolve({ files: [makeFile('file-july', 'IMG_0007')] }) as never;
+    mockFolderService.getFolderDeltaChanges.mockImplementation(({ folderUuids }) => {
+      if (folderUuids.includes('day-06-uuid')) {
+        return Promise.reject(new Error('Request failed with status code 502'));
+      }
+      return Promise.resolve({
+        files: [makeFile('file-july', 'IMG_0007', defaultThumbnails, { folderUuid: 'day-07-uuid' })],
+        nextCursor: null,
+      }) as never;
     });
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ remoteFileId: 'file-july' }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ remoteFileId: 'file-july' })]),
     );
   });
 
@@ -2073,9 +2337,11 @@ describe('PhotoCloudBrowser full sync resilience', () => {
     mockPhotosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth.mockImplementation(
       (_deviceId: string, _year: number, month: number) => Promise.resolve(new Set([idsByMonth[month]])),
     );
-    mockFolderService.getFolderContentByUuid.mockImplementation((folderUuid: string) => {
-      if (folderUuid === 'day-06-uuid') return Promise.reject(new Error('Request failed with status code 502'));
-      return Promise.resolve({ files: [] }) as never;
+    mockFolderService.getFolderDeltaChanges.mockImplementation(({ folderUuids }) => {
+      if (folderUuids.includes('day-06-uuid')) {
+        return Promise.reject(new Error('Request failed with status code 502'));
+      }
+      return Promise.resolve({ files: [], nextCursor: null }) as never;
     });
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
@@ -2097,7 +2363,7 @@ describe('PhotoCloudBrowser full sync resilience', () => {
       lastFullSyncAt: null,
     });
     mockPhotosLocalDB.getMonthSyncEntriesByDevice.mockResolvedValue([knownMonth(4), knownMonth(6)]);
-    mockFolderService.getFolderContentByUuid.mockResolvedValue({ files: [] } as never);
+    mockFolderService.getFolderDeltaChanges.mockResolvedValue({ files: [], nextCursor: null } as never);
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
@@ -2107,7 +2373,7 @@ describe('PhotoCloudBrowser full sync resilience', () => {
 
   test('when every month fails, then the cycle still finishes instead of failing', async () => {
     setupTwoMonths();
-    mockFolderService.getFolderContentByUuid.mockImplementation(() =>
+    mockFolderService.getFolderDeltaChanges.mockImplementation(() =>
       Promise.reject(new Error('Request failed with status code 502')),
     );
 
@@ -2127,6 +2393,65 @@ describe('PhotoCloudBrowser full sync freshness', () => {
     );
   });
 
+  test('when a month is read in full, then the newest update time among its files, trashed ones included, is saved as the point to continue from', async () => {
+    mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
+    setupMonthFetch(
+      makeFile('file-uuid-a', 'IMG_0001', undefined, { updatedAt: '2024-06-10T10:00:00.000Z' }),
+      makeFile('file-uuid-b', 'IMG_0002', undefined, { updatedAt: '2024-06-20T10:00:00.000Z', status: 'TRASHED' }),
+    );
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
+
+    expect(mockPhotosLocalDB.markMonthFullySynced).toHaveBeenCalledWith(
+      expect.objectContaining({ lastServerUpdatedAt: new Date('2024-06-20T10:00:00.000Z').getTime() }),
+    );
+  });
+
+  test('when a month is read in full and returns no files, then no newest change is recorded', async () => {
+    mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
+    setupMonthFetch();
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
+
+    expect(mockPhotosLocalDB.markMonthFullySynced).toHaveBeenCalledWith(
+      expect.objectContaining({ lastServerUpdatedAt: null }),
+    );
+  });
+
+  test('when a month is listed in full, then all its day folders are asked for in one request from the beginning, with the largest page', async () => {
+    mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
+    mockFolderService.getFolderFolders
+      .mockResolvedValueOnce({ folders: [makeFolder('year-uuid', '2024')] })
+      .mockResolvedValueOnce({ folders: [makeFolder('month-uuid', '06')] })
+      .mockResolvedValueOnce({ folders: [makeFolder('day-uuid-a', '15'), makeFolder('day-uuid-b', '16')] });
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
+
+    expect(mockFolderService.getFolderDeltaChanges).toHaveBeenCalledTimes(1);
+    expect(mockFolderService.getFolderDeltaChanges).toHaveBeenCalledWith({
+      folderUuids: ['day-uuid-a', 'day-uuid-b'],
+      updatedAt: new Date(0).toISOString(),
+      cursor: undefined,
+      limit: 1000,
+    });
+    expect(mockFolderService.getFolderContentByUuid).not.toHaveBeenCalled();
+  });
+
+  test('when a month is listed in full and the cloud returns trashed or deleted files, then only the existing ones are stored', async () => {
+    mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
+    setupMonthFetch(
+      makeFile('file-existing', 'IMG_0001', defaultThumbnails, { status: 'EXISTS' }),
+      makeFile('file-trashed', 'IMG_0002', defaultThumbnails, { status: 'TRASHED' }),
+      makeFile('file-deleted', 'IMG_0003', defaultThumbnails, { status: 'DELETED' }),
+    );
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
+
+    expect(upsertedEntry('file-existing')).toBeDefined();
+    expect(upsertedEntry('file-trashed')).toBeUndefined();
+    expect(upsertedEntry('file-deleted')).toBeUndefined();
+  });
+
   test('when a month was never fully synced before, then the full sync fetches its photos', async () => {
     mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
     mockPhotosLocalDB.getMonthLastFullSyncAt.mockResolvedValue(null);
@@ -2134,8 +2459,8 @@ describe('PhotoCloudBrowser full sync freshness', () => {
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ remoteFileId: 'file-uuid' }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ remoteFileId: 'file-uuid' })]),
     );
   });
 
@@ -2156,8 +2481,8 @@ describe('PhotoCloudBrowser full sync freshness', () => {
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ remoteFileId: 'file-uuid' }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ remoteFileId: 'file-uuid' })]),
     );
   });
 
@@ -2168,19 +2493,19 @@ describe('PhotoCloudBrowser full sync freshness', () => {
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.upsertCloudAssets).not.toHaveBeenCalled();
   });
 
-  test('when a month has gone a month without the delta reaching it, then the full sync reads it again', async () => {
-    const thirtyOneDaysAgo = Date.now() - 31 * 24 * 60 * 60 * 1000;
+  test('when a month has gone a week without the delta reaching it, then the full sync reads it again', async () => {
+    const eightDaysAgo = Date.now() - 8 * 24 * 60 * 60 * 1000;
     mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
-    mockPhotosLocalDB.getMonthSyncEntriesByDevice.mockResolvedValue([june2024(thirtyOneDaysAgo)]);
+    mockPhotosLocalDB.getMonthSyncEntriesByDevice.mockResolvedValue([june2024(eightDaysAgo)]);
     setupMonthFetch(makeFile('file-uuid', 'IMG_0001'));
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ remoteFileId: 'file-uuid' }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ remoteFileId: 'file-uuid' })]),
     );
   });
 
@@ -2191,8 +2516,8 @@ describe('PhotoCloudBrowser full sync freshness', () => {
 
     await photoCloudBrowser.syncAllHistory({ currentDeviceId: undefined, force: true });
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ remoteFileId: 'file-uuid' }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ remoteFileId: 'file-uuid' })]),
     );
   });
 });
@@ -2225,8 +2550,8 @@ describe('PhotoCloudBrowser delta writes', () => {
 
     await photoCloudBrowser.syncMonthChanges(thisMonth);
 
-    expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ remoteFileId: 'file-1' }),
+    expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ remoteFileId: 'file-1' })]),
     );
   });
 
@@ -2311,7 +2636,7 @@ describe('PhotoCloudBrowser delta writes', () => {
 
     await photoCloudBrowser.syncMonthChanges(thisMonth);
 
-    const [entry] = mockPhotosLocalDB.upsertCloudAsset.mock.calls[0];
+    const [[entry]] = mockPhotosLocalDB.upsertCloudAssets.mock.calls[0];
     expect(entry.discoveredAt).toBeGreaterThan(0);
   });
 
@@ -2335,8 +2660,8 @@ describe('PhotoCloudBrowser delta writes', () => {
         nextCursor: null,
       });
       await photoCloudBrowser.syncMonthChanges(thisMonth);
-      const [entry] = mockPhotosLocalDB.upsertCloudAsset.mock.calls[0];
-      mockPhotosLocalDB.upsertCloudAsset.mockClear();
+      const [[entry]] = mockPhotosLocalDB.upsertCloudAssets.mock.calls[0];
+      mockPhotosLocalDB.upsertCloudAssets.mockClear();
       mockFolderService.getFolderDeltaChanges.mockResolvedValueOnce({
         files: [makeDeltaFile('file-1', 'IMG_0001')],
         nextCursor: null,
@@ -2350,7 +2675,7 @@ describe('PhotoCloudBrowser delta writes', () => {
 
       const { notificationCount } = await runDeltaCycle();
 
-      expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+      expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith([]);
       expect(notificationCount).toBe(0);
     });
 
@@ -2362,7 +2687,7 @@ describe('PhotoCloudBrowser delta writes', () => {
 
       await photoCloudBrowser.syncMonthChanges(thisMonth, true);
 
-      expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+      expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith([]);
       expect(mockPhotosLocalDB.revertCloudDeleted).toHaveBeenCalledWith(['file-1']);
     });
 
@@ -2388,7 +2713,7 @@ describe('PhotoCloudBrowser delta writes', () => {
 
       await runDeltaCycle();
 
-      expect(mockPhotosLocalDB.upsertCloudAsset).not.toHaveBeenCalled();
+      expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith([]);
     });
 
     test('when a cycle brings a photo that lost the video it was paired with, then it is written', async () => {
@@ -2399,7 +2724,9 @@ describe('PhotoCloudBrowser delta writes', () => {
 
       await runDeltaCycle();
 
-      expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(1);
+      expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith([
+        expect.objectContaining({ remoteFileId: 'file-1' }),
+      ]);
     });
 
     test('when a cycle brings a photo that is still provisional in the index, then it is written to confirm it', async () => {
@@ -2408,7 +2735,9 @@ describe('PhotoCloudBrowser delta writes', () => {
 
       await runDeltaCycle();
 
-      expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(1);
+      expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith([
+        expect.objectContaining({ remoteFileId: 'file-1' }),
+      ]);
     });
 
     test('when a cycle brings a photo that changed since it was stored, then it is written and the timeline is notified once', async () => {
@@ -2419,7 +2748,9 @@ describe('PhotoCloudBrowser delta writes', () => {
 
       const { notificationCount } = await runDeltaCycle();
 
-      expect(mockPhotosLocalDB.upsertCloudAsset).toHaveBeenCalledTimes(1);
+      expect(mockPhotosLocalDB.upsertCloudAssets).toHaveBeenCalledWith([
+        expect.objectContaining({ remoteFileId: 'file-1' }),
+      ]);
       expect(notificationCount).toBe(1);
     });
 

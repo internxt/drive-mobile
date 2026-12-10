@@ -268,12 +268,12 @@ const getCurrentCopy = async (
   }
 
   if (currentContent.fileId !== savedContent.fileId) {
-    await photosLocalDB.upsertCloudAsset({
-      ...asset,
-      fileId: currentContent.fileId,
-      bucket: currentContent.bucket,
-      fileSize: currentContent.size,
-    });
+    await photosLocalDB.updateCloudAssetContentRef(
+      remoteFileId,
+      currentContent.fileId,
+      currentContent.bucket,
+      currentContent.size,
+    );
   }
   return getCopyOfContent(remoteFileId, currentContent, extension, signal);
 };

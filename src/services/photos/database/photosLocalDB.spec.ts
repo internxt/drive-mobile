@@ -1,6 +1,7 @@
 import sqliteService from '../../SqliteService';
 import { PhotosDatabaseClosedError } from '../errors';
 import { photosLocalDB } from './photosLocalDB';
+import type { CloudAssetEntry } from './photosLocalDB';
 import cloudAssetTable from './tables/cloud_asset';
 import photoDayFolderTable from './tables/photo_day_folder';
 import photoMonthSyncTable from './tables/photo_month_sync';
@@ -38,8 +39,8 @@ describe('photosLocalDB', () => {
     'paired_video_attempt_count',
   ];
   const PHOTO_MONTH_SYNC_ADDED_COLUMNS = ['last_server_updated_at', 'last_delta_check_at', 'last_full_sync_at'];
-  // 11 create table/index statements.
-  const CREATE_STATEMENT_COUNT = 11;
+  // 12 create table/index statements.
+  const CREATE_STATEMENT_COUNT = 12;
 
   const getExecutedStatements = () => mockSqlite.executeSql.mock.calls.map(([, stmt]) => stmt as string);
 
@@ -61,6 +62,7 @@ describe('photosLocalDB', () => {
     const statements = getExecutedStatements();
     expect(statements.some((s) => s.includes('CREATE TABLE IF NOT EXISTS asset_sync'))).toBe(true);
     expect(statements.some((s) => s.includes('CREATE TABLE IF NOT EXISTS cloud_asset'))).toBe(true);
+    expect(statements).toContain(cloudAssetTable.statements.createIndexPairedRemoteFile);
   });
 
   test('when a new database already has every column, then no column is added and its schema version is recorded', async () => {
@@ -581,7 +583,7 @@ describe('photosLocalDB', () => {
     const createTableCalls = statements.filter((s) => s.includes('CREATE TABLE'));
     const createIndexCalls = statements.filter((s) => s.includes('CREATE INDEX'));
     expect(createTableCalls).toHaveLength(4);
-    expect(createIndexCalls).toHaveLength(7);
+    expect(createIndexCalls).toHaveLength(8);
   });
 });
 
@@ -650,6 +652,44 @@ describe('photosLocalDB cloud asset methods', () => {
       new Date(2024, 6, 1).getTime(),
       CYCLE_STARTED_AT_MS,
     ]);
+  });
+
+  test('when several cloud assets are saved at once, then they are written in a single bulk operation with the same statement as one by one', async () => {
+    const baseEntry = {
+      deviceId: 'device-1',
+      folderDate: 1718000000000,
+      fileSize: null,
+      fileId: null,
+      thumbnailPath: null,
+      thumbnailBucketId: null,
+      thumbnailBucketFile: null,
+      thumbnailType: null,
+      discoveredAt: 1718100000000,
+      uploadedAt: 1718200000000,
+      isFavorite: false,
+    };
+    const firstEntry = { ...baseEntry, remoteFileId: 'remote-1', fileName: 'first.jpg' };
+    const secondEntry = { ...baseEntry, remoteFileId: 'remote-2', fileName: 'second.jpg' };
+
+    await photosLocalDB.upsertCloudAssets([firstEntry, secondEntry]);
+    await photosLocalDB.upsertCloudAsset(firstEntry);
+
+    expect(mockSqlite.executeBulk).toHaveBeenCalledTimes(1);
+    const [dbName, bulkStatement, paramsList] = mockSqlite.executeBulk.mock.calls[0];
+    const [, singleStatement, singleParams] = mockSqlite.executeSql.mock.calls[0];
+    expect(dbName).toBe('photos_sync.db');
+    expect(bulkStatement).toBe(cloudAssetTable.statements.upsertFromCloudListing);
+    expect(singleStatement).toBe(cloudAssetTable.statements.upsert);
+    expect(paramsList).toHaveLength(2);
+    expect(paramsList[0]).toEqual(singleParams);
+    expect(paramsList[1][0]).toBe('remote-2');
+  });
+
+  test('when no cloud assets are given, then nothing is written', async () => {
+    await photosLocalDB.upsertCloudAssets([]);
+
+    expect(mockSqlite.executeBulk).not.toHaveBeenCalled();
+    expect(mockSqlite.executeSql).not.toHaveBeenCalled();
   });
 
   test('when a cloud asset is upserted, then all its fields are passed to the database', async () => {
@@ -913,12 +953,52 @@ describe('photosLocalDB cloud asset methods', () => {
     expect(params).toEqual(['/path/to/thumb.jpg', 'remote-1']);
   });
 
-  test('when a cloud asset is deleted, then its remote file id is passed to the database', async () => {
+  test('when the content reference of a cloud asset is updated, then only the content columns are written', async () => {
+    await photosLocalDB.updateCloudAssetContentRef('remote-1', 'file-2', 'bucket-2', 200);
+
+    expect(mockSqlite.executeSql).toHaveBeenCalledWith(
+      expect.anything(),
+      cloudAssetTable.statements.updateContentRef,
+      ['file-2', 'bucket-2', 200, 'remote-1'],
+    );
+  });
+
+  test('when a cloud asset is deleted, then the photos pointing to it are unpaired before the row is removed', async () => {
+    const executeSql = jest.fn();
+    mockSqlite.transaction.mockImplementation(async (_name, scope) => {
+      await scope({ executeSql });
+    });
+
     await photosLocalDB.deleteCloudAsset('remote-1');
 
-    expect(mockSqlite.executeSql).toHaveBeenCalledTimes(1);
-    const [, , params] = mockSqlite.executeSql.mock.calls[0];
-    expect(params).toEqual(['remote-1']);
+    expect(executeSql.mock.calls).toEqual([
+      [cloudAssetTable.statements.unpairPhotosOfDeletedVideo, ['remote-1']],
+      [cloudAssetTable.statements.delete, ['remote-1']],
+    ]);
+  });
+
+  test('when a delta restores only the video of a live photo whose pairing was cleared, then the photo is linked to the video again', async () => {
+    const executeSql = jest.fn();
+    mockSqlite.transaction.mockImplementation(async (_name, scope) => {
+      await scope({ executeSql });
+    });
+
+    await photosLocalDB.linkPhotosToPairedVideos([
+      { remoteFileId: 'video-1', livePhotoRole: 'paired_video', pairedRemoteFileId: 'photo-1' } as CloudAssetEntry,
+      { remoteFileId: 'other-1', livePhotoRole: null, pairedRemoteFileId: null } as CloudAssetEntry,
+    ]);
+
+    expect(executeSql.mock.calls).toEqual([
+      [cloudAssetTable.statements.linkPhotoToPairedVideo, ['video-1', 'photo-1']],
+    ]);
+  });
+
+  test('when a delta brings no paired videos, then no photo pairing update runs', async () => {
+    await photosLocalDB.linkPhotosToPairedVideos([
+      { remoteFileId: 'other-1', livePhotoRole: null, pairedRemoteFileId: null } as CloudAssetEntry,
+    ]);
+
+    expect(mockSqlite.transaction).not.toHaveBeenCalled();
   });
 
   test('when synced remote file ids are fetched, then the result is a set of all returned ids', async () => {
@@ -1412,11 +1492,12 @@ describe('photosLocalDB month and day folder tracking', () => {
       month: 9,
       monthFolderUuid: 'month-uuid',
       fullySyncedAt: 1788350000000,
+      lastServerUpdatedAt: 1788340000000,
     });
 
     const [, stmt, params] = mockSqlite.executeSql.mock.calls[0];
     expect(stmt).toContain('last_full_sync_at');
-    expect(params).toEqual(['device-1', 2026, 9, 'month-uuid', 1788350000000]);
+    expect(params).toEqual(['device-1', 2026, 9, 'month-uuid', 1788340000000, 1788350000000, 1788350000000]);
   });
 
   test('when a month has never been fully synced, then it has no timestamp', async () => {
@@ -1485,16 +1566,50 @@ describe('photosLocalDB month and day folder tracking', () => {
     });
 
     test('when a retried video is uploaded, then only the video fields change and only if the photo is still backed up and still waiting for it', async () => {
+      const executeSql = jest.fn();
+      mockSqlite.transaction.mockImplementation(async (_name, scope) => {
+        await scope({ executeSql });
+      });
+
       await photosLocalDB.markPairedVideoSynced('asset-1', 'new-video-uuid');
 
-      const statement = getLastStatement();
+      const statement = normalize(executeSql.mock.calls[0][0] as string);
       expect(statement).toContain('paired_video_status = \'synced\'');
       expect(statement).toContain('paired_video_attempt_count = 0');
       expect(statement).toContain('WHERE asset_id = ? AND status = \'synced\' AND is_live_photo = 1');
       expect(statement).toContain('paired_video_status IN (\'error\', \'outdated\')');
       expect(statement).not.toContain('modification_time');
       expect(statement).not.toContain('synced_at');
-      expect(mockSqlite.executeSql.mock.calls.at(-1)?.[2]).toEqual(['new-video-uuid', 'asset-1']);
+      expect(executeSql.mock.calls[0][1]).toEqual(['new-video-uuid', 'asset-1']);
+    });
+
+    test('when a retried video is uploaded, then the photo in the cloud index is paired with that video in the same transaction', async () => {
+      const executeSql = jest.fn();
+      mockSqlite.transaction.mockImplementation(async (_name, scope) => {
+        await scope({ executeSql });
+      });
+
+      await photosLocalDB.markPairedVideoSynced('asset-1', 'new-video-uuid');
+
+      const [syncCall, linkCall] = executeSql.mock.calls;
+      expect(mockSqlite.transaction).toHaveBeenCalledTimes(1);
+      expect(normalize(syncCall[0] as string)).toContain('paired_video_status = \'synced\'');
+      expect(normalize(linkCall[0] as string)).toContain('UPDATE cloud_asset SET is_live_photo = 1');
+      expect(linkCall[1]).toEqual(['new-video-uuid', 'asset-1', 'new-video-uuid']);
+    });
+
+    test('when the cloud index update fails, then the error reaches the caller so the change to the sync status is rolled back', async () => {
+      const executeSql = jest.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('index failed'));
+      mockSqlite.transaction.mockImplementation(async (_name, scope) => {
+        await scope({ executeSql });
+      });
+
+      await expect(photosLocalDB.markPairedVideoSynced('asset-1', 'new-video-uuid')).rejects.toThrow('index failed');
+      expect(mockSqlite.executeSql).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining('paired_video_status'),
+        expect.anything(),
+      );
     });
 
     test('when a video retry fails, then one attempt is added to that Live Photo and the time of the attempt is saved', async () => {

@@ -14,6 +14,7 @@ import { PhotoUploadQueue } from 'src/services/photos/PhotoUploadQueue';
 import { PhotosDatabaseClosedError } from 'src/services/photos/errors';
 import { BurstNativeModule } from 'src/services/photos/burst/BurstNativeModule';
 import { photosLocalDB } from 'src/services/photos/database/photosLocalDB';
+import { photosDeviceService } from 'src/services/photos/photosDeviceService';
 import {
   isPermissionActive,
   photoPermissionService,
@@ -355,18 +356,27 @@ export const runFullCloudHistorySyncThunk = createAsyncThunk<void, { force?: boo
         logger.info(`[CloudDelta] Seeded ${seededDayFolders} day folder(s) from the local cloud index`);
       }
 
-      await photoCloudBrowser.syncAllHistory({
-        force,
-        onMonthFetched: () => dispatch(photosSlice.actions.incrementCloudFetchRevision()),
-        isCancelled: () => !getState().photos.enabled,
-        currentDeviceId: getState().photos.deviceId ?? undefined,
-      });
-      logger.info('[CloudHistorySync] Full history sync complete');
+      const cycleStartedAt = Date.now();
+      try {
+        await photoCloudBrowser.syncAllHistory({
+          force,
+          onMonthFetched: () => dispatch(photosSlice.actions.incrementCloudFetchRevision()),
+          isCancelled: () => !getState().photos.enabled,
+          currentDeviceId: getState().photos.deviceId ?? undefined,
+        });
+        logger.info('[CloudHistorySync] Full history sync complete');
+      } catch (error) {
+        if (error instanceof PhotosDatabaseClosedError) {
+          throw error;
+        }
+        logger.error('[CloudHistorySync] Full history sync failed, running the delta anyway', { error });
+      }
 
       await photoCloudBrowser.syncDeltaChanges({
         isCancelled: () => !getState().photos.enabled,
         currentDeviceId: getState().photos.deviceId ?? undefined,
         onMonthFetched: () => dispatch(photosSlice.actions.incrementCloudFetchRevision()),
+        skipMonthsCheckedSince: cycleStartedAt,
       });
     } catch (error) {
       if (error instanceof PhotosDatabaseClosedError) {
@@ -617,6 +627,7 @@ export const signOutThunk = createAsyncThunk<void, void, { state: RootState }>(
     }
 
     photosLocalDB.close();
+    photosDeviceService.resetDeviceListState();
 
     await Promise.all([photosLocalDB.reset(), photosLocalDB.resetCloudAssets()]).catch(errorService.reportError);
     dispatch(photosActions.resetState());
