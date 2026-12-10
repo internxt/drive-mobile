@@ -12,6 +12,7 @@ jest.mock('react-native-reanimated', () => {
     withTiming: (toValue: number) => toValue,
     withDelay: (_delay: number, animation: number) => animation,
     withSequence: (...animations: number[]) => animations[animations.length - 1],
+    ReduceMotion: { System: 'system', Always: 'always', Never: 'never' },
   };
 });
 
