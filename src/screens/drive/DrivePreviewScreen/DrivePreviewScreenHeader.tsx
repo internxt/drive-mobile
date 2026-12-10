@@ -12,6 +12,7 @@ export interface DrivePreviewScreenHeaderProps {
   subtitle: string;
 }
 export const DRIVE_PREVIEW_HEADER_HEIGHT = 64;
+const TITLE_LINE_HEIGHT = 20;
 export const DrivePreviewScreenHeader: React.FC<DrivePreviewScreenHeaderProps> = (props) => {
   return (
     <View
@@ -28,7 +29,7 @@ export const DrivePreviewScreenHeader: React.FC<DrivePreviewScreenHeaderProps> =
           medium
           numberOfLines={1}
           className="text-center text-gray-100"
-          style={{ lineHeight: 16 }}
+          style={{ lineHeight: TITLE_LINE_HEIGHT }}
         >
           {props.title}
         </AppText>
