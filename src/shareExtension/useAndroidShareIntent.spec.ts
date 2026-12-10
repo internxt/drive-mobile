@@ -1,6 +1,6 @@
 import { NavigationContainerRef } from '@react-navigation/native';
 import { act, renderHook } from '@testing-library/react-native';
-import { NativeModules, Platform } from 'react-native';
+import { DeviceEventEmitter, NativeModules, Platform } from 'react-native';
 
 import { RootStackParamList } from '../types/navigation';
 import { SharedFile } from './types';
@@ -15,6 +15,15 @@ const sharedPhoto: SharedFile = {
   mimeType: 'image/jpeg',
   fileName: 'photo.jpg',
   size: PHOTO_SIZE_BYTES,
+};
+
+const ANOTHER_FILE_SIZE_BYTES = 4096;
+
+const anotherFile: SharedFile = {
+  uri: 'content://media/external/images/media/2',
+  mimeType: 'image/png',
+  fileName: 'screenshot.png',
+  size: ANOTHER_FILE_SIZE_BYTES,
 };
 
 const createNavigationContainerRef = () =>
@@ -87,5 +96,27 @@ describe('Reopening the share screen after signing in on Android', () => {
     });
 
     expect(navigationContainerRef.navigate).toHaveBeenCalledTimes(1);
+  });
+
+  test('when a signed-out user shares new files before signing in, then signing in does not reopen the share with the earlier files', async () => {
+    const navigationContainerRef = createNavigationContainerRef();
+    const { result, rerender } = renderHook(
+      ({ isLoggedIn }: { isLoggedIn: boolean }) => useAndroidShareIntent(navigationContainerRef, isLoggedIn),
+      { initialProps: { isLoggedIn: false } },
+    );
+
+    await act(async () => {
+      result.current.keepFilesUntilSignIn([sharedPhoto]);
+    });
+    await act(async () => {
+      DeviceEventEmitter.emit('ShareIntentReceived', [anotherFile]);
+    });
+    await act(async () => {
+      rerender({ isLoggedIn: true });
+    });
+
+    expect(navigationContainerRef.navigate).toHaveBeenCalledTimes(1);
+    expect(navigationContainerRef.navigate).toHaveBeenCalledWith('AndroidShare', { files: [anotherFile] });
+    expect(navigationContainerRef.navigate).not.toHaveBeenCalledWith('AndroidShare', { files: [sharedPhoto] });
   });
 });

@@ -10,7 +10,6 @@ import {
   cloudEntryToPhotoItem,
   createLocalGroupsCache,
   createMergedDaysCache,
-  filterCloudItemsAfterDayOf,
   findGroupForIndex,
   formatVideoDuration,
   getWithheldPhotoPositions,
@@ -776,45 +775,6 @@ describe('merging cloud items into local groups', () => {
     const secondResult = mergeCloudIntoGroups([], cloudByDay, cache);
 
     expect(secondResult[0]).toBe(firstResult[0]);
-  });
-});
-
-describe('keeping cloud items from the days after a given day', () => {
-  const dayStart = new Date('2024-06-15T00:00:00').getTime();
-  const nextDayStart = new Date('2024-06-16T00:00:00').getTime();
-
-  test('when a cloud photo is from a later day, then it is kept', () => {
-    const laterItem = cloudEntryToPhotoItem(
-      makeCloudEntry({ remoteFileId: 'later', folderDate: new Date('2024-07-01T12:00:00').getTime() }),
-    );
-
-    const keptItems = filterCloudItemsAfterDayOf([laterItem], dayStart + 20 * 60 * 60 * 1000);
-
-    expect(keptItems.map((item) => item.id)).toEqual(['later']);
-  });
-
-  test('when a cloud photo is from the same day or an earlier one, then it is left out', () => {
-    const sameDayItem = cloudEntryToPhotoItem(
-      makeCloudEntry({ remoteFileId: 'same-day', folderDate: new Date('2024-06-15T01:00:00').getTime() }),
-    );
-    const earlierItem = cloudEntryToPhotoItem(
-      makeCloudEntry({ remoteFileId: 'earlier', folderDate: new Date('2024-06-14T23:00:00').getTime() }),
-    );
-
-    expect(filterCloudItemsAfterDayOf([sameDayItem, earlierItem], dayStart + 20 * 60 * 60 * 1000)).toEqual([]);
-  });
-
-  test('when cloud photos fall right before or at the start of the next day, then only the one in the next day is kept', () => {
-    const lastMomentOfDay = cloudEntryToPhotoItem(
-      makeCloudEntry({ remoteFileId: 'end-of-day', folderDate: nextDayStart - 1 }),
-    );
-    const firstMomentOfNextDay = cloudEntryToPhotoItem(
-      makeCloudEntry({ remoteFileId: 'next-day', folderDate: nextDayStart }),
-    );
-
-    const keptItems = filterCloudItemsAfterDayOf([lastMomentOfDay, firstMomentOfNextDay], dayStart);
-
-    expect(keptItems.map((item) => item.id)).toEqual(['next-day']);
   });
 });
 

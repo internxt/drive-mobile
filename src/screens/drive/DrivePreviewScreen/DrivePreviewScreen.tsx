@@ -240,9 +240,9 @@ export const DrivePreviewScreen: React.FC<RootStackScreenProps<'DrivePreview'>> 
         />
       </Animated.View>
       <DrivePreviewPager
-        key={removalCount}
         previewFiles={previewFiles}
-        initialIndex={activeIndex}
+        activeIndex={activeIndex}
+        removalCount={removalCount}
         scrollEnabled={!isZoomed}
         renderPreviewPage={renderPreviewPage}
         onActiveIndexChange={changeActiveIndex}

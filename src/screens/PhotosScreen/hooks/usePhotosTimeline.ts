@@ -6,7 +6,6 @@ import { PhotoDateGroup } from '../types';
 import {
   createLocalGroupsCache,
   createMergedDaysCache,
-  filterCloudItemsAfterDayOf,
   GroupSyncStatusInputs,
   groupAssetsByDate,
   groupCloudItemsByDay,
@@ -29,7 +28,6 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
     assets,
     isLoading,
     hasLoadedLocalAssetsOnce,
-    hasLoadedAllLocalAssets,
     syncedIds,
     cloudDeletedIds,
     burstRepresentativeIdSet,
@@ -80,20 +78,8 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
   );
 
   const readyToMergeCloud = !showLocalAssets || hasLoadedLocalAssetsOnce;
-  const oldestLoadedLocalCreationTime =
-    showLocalAssets && !hasLoadedAllLocalAssets ? assets[assets.length - 1]?.creationTime : undefined;
 
-  const mergeableCloudItems = useMemo(() => {
-    if (!readyToMergeCloud) {
-      return [];
-    }
-    // Cloud photos from the oldest loaded local day or before would get local photos inserted above
-    // them when the next page arrives.
-    if (oldestLoadedLocalCreationTime === undefined) {
-      return cloudItems;
-    }
-    return filterCloudItemsAfterDayOf(cloudItems, oldestLoadedLocalCreationTime);
-  }, [cloudItems, readyToMergeCloud, oldestLoadedLocalCreationTime]);
+  const mergeableCloudItems = useMemo(() => (readyToMergeCloud ? cloudItems : []), [cloudItems, readyToMergeCloud]);
 
   const cloudByDay = useMemo(() => groupCloudItemsByDay(mergeableCloudItems), [mergeableCloudItems]);
 
