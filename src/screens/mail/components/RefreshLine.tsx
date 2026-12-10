@@ -9,6 +9,7 @@ import Animated, {
   interpolate,
   useAnimatedStyle,
   useSharedValue,
+  ReduceMotion,
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
@@ -31,7 +32,13 @@ export const RefreshLine = (): JSX.Element => {
   const sweepWidth = lineWidth * SWEEP_WIDTH_RATIO;
 
   useEffect(() => {
-    sweepProgress.value = withRepeat(withTiming(1, { duration: SWEEP_DURATION, easing: SWEEP_EASING }), -1);
+    sweepProgress.value = withRepeat(
+      withTiming(1, { duration: SWEEP_DURATION, easing: SWEEP_EASING, reduceMotion: ReduceMotion.Never }),
+      -1,
+      false,
+      undefined,
+      ReduceMotion.Never,
+    );
     return () => cancelAnimation(sweepProgress);
   }, [sweepProgress]);
 
