@@ -8,6 +8,7 @@ import strings from 'assets/lang/strings';
 import { Animated, Dimensions, StyleSheet } from 'react-native';
 import { Bar as ProgressBar } from 'react-native-progress';
 import { Provider } from 'react-redux';
+import { ReactTestRendererJSON } from 'react-test-renderer';
 import driveReducer from 'src/store/slices/drive';
 import { DrivePreviewPage } from './DrivePreviewPage';
 
@@ -105,6 +106,25 @@ describe('Drive preview page', () => {
 
     expect(queryByTestId('drive-preview-thumbnail')).toBeNull();
     expect(queryByText('holiday.zip')).not.toBeNull();
+  });
+
+  test('when a page that is not being viewed shows its thumbnail, then it takes the full screen width', async () => {
+    const { findByTestId, toJSON } = renderPage({ driveFile: fileWithThumbnail, isActive: false });
+    await findByTestId('drive-preview-thumbnail');
+
+    const rootStyle = StyleSheet.flatten((toJSON() as ReactTestRendererJSON).props.style);
+
+    expect(rootStyle.width).toBe(Dimensions.get('window').width);
+    expect(rootStyle.flex).toBe(1);
+  });
+
+  test('when a page that is not being viewed has no thumbnail, then it takes the full screen width', () => {
+    const { toJSON } = renderPage({ driveFile: fileWithoutThumbnail, isActive: false });
+
+    const rootStyle = StyleSheet.flatten((toJSON() as ReactTestRendererJSON).props.style);
+
+    expect(rootStyle.width).toBe(Dimensions.get('window').width);
+    expect(rootStyle.flex).toBe(1);
   });
 
   test('when a page that is not visible belongs to the file being downloaded, then it shows its thumbnail without the spinner or the progress line', async () => {
