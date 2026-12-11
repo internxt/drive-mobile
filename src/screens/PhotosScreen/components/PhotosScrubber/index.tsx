@@ -47,18 +47,20 @@ const YEAR_MARKERS_FADE_MS = 200;
 
 const AnimatedTextInput = Reanimated.createAnimatedComponent(TextInput);
 
-// Memoized on `drag`, which never changes: a React render of the TextInput would clear the text
-// Reanimated wrote to it.
-const ScrubberMonthPill = memo(({ drag }: { drag: ScrubberDragValues }): JSX.Element => {
-  const getColor = useGetColor();
-
+// Memoized on its props, which only change with the theme: a React render of the TextInput would
+// clear the text Reanimated wrote to it.
+const ScrubberMonthPill = memo(({ drag, textColor }: { drag: ScrubberDragValues; textColor: string }): JSX.Element => {
   const monthPillStyle = useAnimatedStyle(() => ({
     opacity: drag.isTouching.value && drag.monthLabels.value[drag.monthIndex.value] !== undefined ? 1 : 0,
   }));
 
   // `text` is not a typed TextInput prop; Reanimated writes it to the native view.
+  // The text is cleared on release so every touch writes it again to the native view.
   const monthLabelProps = useAnimatedProps(
-    () => ({ text: drag.monthLabels.value[drag.monthIndex.value] ?? '' }) as Partial<TextInputProps>,
+    () =>
+      ({
+        text: drag.isTouching.value ? (drag.monthLabels.value[drag.monthIndex.value] ?? '') : '',
+      }) as Partial<TextInputProps>,
   );
 
   return (
@@ -67,7 +69,7 @@ const ScrubberMonthPill = memo(({ drag }: { drag: ScrubberDragValues }): JSX.Ele
         editable={false}
         underlineColorAndroid="transparent"
         animatedProps={monthLabelProps}
-        style={[styles.monthPillText, { color: getColor('text-white') }]}
+        style={[styles.monthPillText, { color: textColor }]}
       />
     </Reanimated.View>
   );
@@ -217,7 +219,7 @@ const PhotosScrubber = ({ scrubber }: PhotosScrubberProps): JSX.Element | null =
       </Reanimated.View>
 
       <Reanimated.View pointerEvents="box-none" style={[styles.handleRow, handleStyle]}>
-        <ScrubberMonthPill drag={drag} />
+        <ScrubberMonthPill drag={drag} textColor={getColor('text-white')} />
 
         <GestureDetector gesture={panGesture}>
           <View className="bg-primary" style={styles.handle}>
