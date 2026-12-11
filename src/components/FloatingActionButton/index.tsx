@@ -133,7 +133,10 @@ const FloatingActionButton = ({
             {strings.components.floatingActionButton.compose}
           </Animated.Text>
         )}
-        <Animated.View layout={LinearTransition.duration(RESIZE_DURATION)} style={styles.iconSlot}>
+        <Animated.View
+          layout={isReducedMotion ? undefined : LinearTransition.duration(RESIZE_DURATION)}
+          style={styles.iconSlot}
+        >
           {isComposeMode ? (
             <Animated.View
               key="compose"
