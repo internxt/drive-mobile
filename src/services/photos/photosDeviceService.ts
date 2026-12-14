@@ -94,14 +94,13 @@ class PhotosDeviceService {
     const request = (async () => {
       const generation = this.deviceListGeneration;
       const options = toDeviceOptions(await this.listDevices());
-      if (generation !== this.deviceListGeneration) {
-        return options;
-      }
-      this.lastNetworkResult = { options, receivedAt: Date.now() };
-      try {
-        await asyncStorageService.saveItem(AsyncStorageKey.PhotosDevicesCache, JSON.stringify(options));
-      } catch (error) {
-        logger.warn('[PhotosDeviceService] Failed to cache the device list', { error });
+      if (generation === this.deviceListGeneration) {
+        this.lastNetworkResult = { options, receivedAt: Date.now() };
+        try {
+          await asyncStorageService.saveItem(AsyncStorageKey.PhotosDevicesCache, JSON.stringify(options));
+        } catch (error) {
+          logger.warn('[PhotosDeviceService] Failed to cache the device list', { error });
+        }
       }
       return options;
     })();
