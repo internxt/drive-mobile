@@ -95,6 +95,26 @@ describe('PhotoUploadQueue.start', () => {
     expect(onAssetDone).toHaveBeenCalledWith('a1', 'existing-remote-id', asset.modificationTime);
   });
 
+  test('when a job has the video of a Live Photo already in Drive, then that video is passed along to be overwritten too', async () => {
+    const asset = makeAsset('a1');
+    const job: AssetUploadJob = {
+      asset,
+      existingRemoteFileId: 'existing-remote-id',
+      existingPairedVideoRemoteFileId: 'existing-video-id',
+    };
+    mockReplace.mockResolvedValue('existing-remote-id');
+
+    await PhotoUploadQueue.start([job], DEVICE_ID, PHOTOS_BUCKET, {});
+
+    expect(mockReplace).toHaveBeenCalledWith(
+      asset,
+      'existing-remote-id',
+      DEVICE_ID,
+      PHOTOS_BUCKET,
+      expect.objectContaining({ existingPairedVideoRemoteFileId: 'existing-video-id' }),
+    );
+  });
+
   test('when the job list is empty, then no callbacks are called and the queue completes', async () => {
     const onAssetStart = jest.fn();
     const onAssetDone = jest.fn();
@@ -305,5 +325,37 @@ describe('PhotoUploadQueue cycle lifecycle', () => {
 
     await expect(PhotoUploadQueue.waitForCycleEnd(50)).resolves.toBeUndefined();
     expect(PhotoUploadQueue.isCycleRunning()).toBe(true);
+  });
+
+  test('when the queue finishes but its cycle is still running, then the cycle can still be cancelled', async () => {
+    const asset = makeAsset('a1');
+    mockUpload.mockResolvedValue('remote-file-id');
+    const signal = PhotoUploadQueue.beginCycle();
+
+    await PhotoUploadQueue.start([{ asset }], DEVICE_ID, PHOTOS_BUCKET, {});
+    PhotoUploadQueue.abortAll();
+
+    expect(signal.aborted).toBe(true);
+  });
+
+  test('when the queue has nothing to upload and its cycle is still running, then the cycle can still be cancelled', async () => {
+    const signal = PhotoUploadQueue.beginCycle();
+
+    await PhotoUploadQueue.start([], DEVICE_ID, PHOTOS_BUCKET, {});
+    PhotoUploadQueue.abortAll();
+
+    expect(signal.aborted).toBe(true);
+  });
+
+  test('when a cancelled cycle ends, then later uploads are not cancelled', async () => {
+    PhotoUploadQueue.beginCycle();
+    await PhotoUploadQueue.start([], DEVICE_ID, PHOTOS_BUCKET, {});
+    PhotoUploadQueue.abortAll();
+    PhotoUploadQueue.endCycle();
+    mockUpload.mockResolvedValue('remote-file-id');
+
+    await PhotoUploadQueue.start([{ asset: makeAsset('a1') }], DEVICE_ID, PHOTOS_BUCKET, {});
+
+    expect(mockUpload).toHaveBeenCalledTimes(1);
   });
 });

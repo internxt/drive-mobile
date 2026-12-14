@@ -1,5 +1,5 @@
 import lodash from 'lodash';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 
 import strings from '../../../../assets/lang/strings';
@@ -15,9 +15,8 @@ import { DriveListType, DriveListViewMode } from '@internxt-mobile/types/drive/u
 import * as useCases from '@internxt-mobile/useCases/drive';
 import EmptyRecentsImage from 'assets/images/screens/empty-recents.svg';
 import NoResultsImage from 'assets/images/screens/no-results.svg';
-import { useTailwind } from 'tailwind-rn';
 import { checkIsFolder } from '../../../helpers';
-import { DriveItemStatus } from '../../../types/drive/item';
+import { DriveItemData, DriveItemStatus } from '../../../types/drive/item';
 
 interface RecentsScreenProps {
   searchText?: string;
@@ -32,7 +31,6 @@ export function RecentsScreen({
   isLoading,
   searchText,
 }: RecentsScreenProps): JSX.Element {
-  const tailwind = useTailwind();
   const getColor = useGetColor();
   const [refreshing, setRefreshing] = useState(false);
 
@@ -60,9 +58,20 @@ export function RecentsScreen({
     setRefreshing(false);
   };
 
-  const renderContent = () => {
-    const recentsToRender = searchText ? useCases.filterRecentItems(recentItems, searchText) : recentItems;
+  const recentsToRender = useMemo(
+    () => (searchText ? useCases.filterRecentItems(recentItems, searchText) : recentItems),
+    [recentItems, searchText],
+  );
+  const recentDriveItems = useMemo<DriveItemData[]>(
+    () => (recentsToRender ?? []).map((recentItem) => ({ ...recentItem, isFolder: checkIsFolder(recentItem) })),
+    [recentsToRender],
+  );
+  const previewFiles = useMemo(
+    () => recentDriveItems.filter((recentDriveItem) => !recentDriveItem.isFolder),
+    [recentDriveItems],
+  );
 
+  const renderContent = () => {
     if (!recentsToRender?.length) {
       return renderEmpty();
     }
@@ -71,17 +80,15 @@ export function RecentsScreen({
     }
 
     if (recentsToRender.length > 0) {
-      return recentsToRender.map((item) => {
+      return recentDriveItems.map((recentDriveItem) => {
         return (
           <DriveItem
-            key={item.uuid}
+            key={recentDriveItem.uuid}
             status={DriveItemStatus.Idle}
             type={DriveListType.Drive}
             viewMode={DriveListViewMode.List}
-            data={{
-              ...item,
-              isFolder: checkIsFolder(item),
-            }}
+            data={recentDriveItem}
+            previewFiles={previewFiles}
             progress={-1}
           />
         );
@@ -90,7 +97,7 @@ export function RecentsScreen({
   };
 
   return (
-    <View style={[tailwind('flex-1'), { backgroundColor: getColor('bg-surface') }]}>
+    <View className="flex-1" style={{ backgroundColor: getColor('bg-surface') }}>
       {getStatus() === UseCaseStatus.LOADING && !recentItems && (
         <View style={{ backgroundColor: getColor('bg-surface') }}>
           {lodash.times(20, (n) => (
@@ -110,10 +117,8 @@ export function RecentsScreen({
               progressBackgroundColor={getColor('bg-gray-5')}
             />
           }
-          contentContainerStyle={[
-            tailwind('flex-grow'),
-            { backgroundColor: getColor('bg-surface'), paddingBottom: FLOATING_BUTTON_CLEARANCE },
-          ]}
+          contentContainerClassName="flex-grow"
+          contentContainerStyle={{ backgroundColor: getColor('bg-surface'), paddingBottom: FLOATING_BUTTON_CLEARANCE }}
           style={{ backgroundColor: getColor('bg-surface') }}
         >
           {renderContent()}

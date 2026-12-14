@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react';
+import { throttle } from 'lodash';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { areSetsEqual } from 'src/helpers/sets';
 import { photosLocalDB } from 'src/services/photos/database/photosLocalDB';
 import { useAppSelector } from 'src/store/hooks';
+
+const UPLOADED_ASSETS_REFRESH_INTERVAL_MS = 2000;
 
 export interface LocalAssetsSyncStatusResult {
   syncedIds: Set<string>;
@@ -25,35 +28,54 @@ export const useLocalAssetsSyncStatus = (assetIds: string[]): LocalAssetsSyncSta
   const isFetchingCloudHistory = useAppSelector((state) => state.photos.isFetchingCloudHistory);
   const cloudFetchRevision = useAppSelector((state) => state.photos.cloudFetchRevision);
 
-  useEffect(() => {
+  const refreshFromDB = useCallback(async () => {
     if (assetIds.length === 0) {
       return;
     }
-    const refreshFromDB = async () => {
-      await photosLocalDB.init();
-      const entries = await photosLocalDB.getSyncedEntries(assetIds);
-      const synced = new Set<string>();
-      const cloudDeleted = new Set<string>();
-      for (const [id, info] of entries) {
-        if (info.status === 'cloud_deleted' || info.status === 'deleted') {
-          cloudDeleted.add(id);
-        } else if (info.status === 'synced') {
-          synced.add(id);
-        } else if (info.status === 'error') {
-          // to not mark as synced, but still track as known asset
-          // leave this to fill if we add a Icon for error state in the future
-        }
+    await photosLocalDB.init();
+    const entries = await photosLocalDB.getSyncedEntries(assetIds);
+    const synced = new Set<string>();
+    const cloudDeleted = new Set<string>();
+    for (const [id, info] of entries) {
+      if (info.status === 'cloud_deleted' || info.status === 'deleted') {
+        cloudDeleted.add(id);
+      } else if (info.status === 'synced') {
+        synced.add(id);
+      } else if (info.status === 'error') {
+        // to not mark as synced, but still track as known asset
+        // leave this to fill if we add a Icon for error state in the future
       }
-      // Avoid rerenders when the new list is identical to the previous one (e.g., during a background sync tick)
-      setSyncedIds((prev) => (areSetsEqual(prev, synced) ? prev : synced));
-      setCloudDeletedIds((prev) => (areSetsEqual(prev, cloudDeleted) ? prev : cloudDeleted));
+    }
+    // Avoid rerenders when the new list is identical to the previous one (e.g., during a background sync tick)
+    setSyncedIds((prev) => (areSetsEqual(prev, synced) ? prev : synced));
+    setCloudDeletedIds((prev) => (areSetsEqual(prev, cloudDeleted) ? prev : cloudDeleted));
 
-      const incompleteBursts = await photosLocalDB.getIncompleteBurstAssets();
-      const incompleteBurstIds = new Set(incompleteBursts.map((burst) => burst.assetId));
-      setIncompleteUploadBurstIdSet((prev) => (areSetsEqual(prev, incompleteBurstIds) ? prev : incompleteBurstIds));
-    };
+    const incompleteBursts = await photosLocalDB.getIncompleteBurstAssets();
+    const incompleteBurstIds = new Set(incompleteBursts.map((burst) => burst.assetId));
+    setIncompleteUploadBurstIdSet((prev) => (areSetsEqual(prev, incompleteBurstIds) ? prev : incompleteBurstIds));
+  }, [assetIds]);
+
+  const latestRefreshRef = useRef(refreshFromDB);
+  latestRefreshRef.current = refreshFromDB;
+
+  const throttledRefresh = useMemo(
+    () =>
+      throttle(() => latestRefreshRef.current(), UPLOADED_ASSETS_REFRESH_INTERVAL_MS, {
+        leading: false,
+        trailing: true,
+      }),
+    [],
+  );
+
+  useEffect(() => {
     refreshFromDB();
-  }, [assetIds, syncStatus, sessionUploadedAssets, isFetchingCloudHistory, cloudFetchRevision]);
+  }, [refreshFromDB, syncStatus, isFetchingCloudHistory, cloudFetchRevision]);
+
+  useEffect(() => {
+    throttledRefresh();
+  }, [throttledRefresh, sessionUploadedAssets]);
+
+  useEffect(() => () => throttledRefresh.cancel(), [throttledRefresh]);
 
   return { syncedIds, cloudDeletedIds, incompleteUploadBurstIdSet };
 };

@@ -5,7 +5,6 @@ import { View } from 'react-native';
 import AppButton from 'src/components/AppButton';
 import AppText from 'src/components/AppText';
 import useGetColor from 'src/hooks/useColor';
-import { useTailwind } from 'tailwind-rn';
 import CenterModal from '../CenterModal';
 
 export interface ConfirmModalProps {
@@ -20,40 +19,26 @@ export interface ConfirmModalProps {
 }
 
 export const ConfirmModal: React.FC<ConfirmModalProps> = (props) => {
-  const tailwind = useTailwind();
   const getColor = useGetColor();
 
   return (
     <Portal>
       <CenterModal isOpen={props.isOpen} onClosed={props.onClose}>
-        <View style={tailwind('px-4 py-4 rounded-xl overflow-hidden')}>
-          <AppText medium style={[tailwind('text-xl'), { color: getColor('text-gray-100') }]}>
+        <View className="px-4 py-4 rounded-xl overflow-hidden">
+          <AppText medium className="text-xl" style={{ color: getColor('text-gray-100') }}>
             {props.title}
           </AppText>
-          <AppText
-            style={[
-              tailwind('mb-6 mt-2'),
-              {
-                color: getColor('text-gray-60'),
-                lineHeight: (tailwind('text-base').fontSize as number) * 1.2,
-              },
-            ]}
-          >
+          <AppText className="mb-6 mt-2" lineHeight={1.2} style={{ color: getColor('text-gray-60') }}>
             {props.message}
           </AppText>
-          <View style={tailwind('flex-row justify-center')}>
-            <AppButton
-              title={strings.buttons.cancel}
-              type="cancel"
-              onPress={props.onCancel}
-              style={tailwind('flex-1')}
-            />
-            <View style={tailwind('w-3')} />
+          <View className="flex-row justify-center">
+            <AppButton title={strings.buttons.cancel} type="cancel" onPress={props.onCancel} className="flex-1" />
+            <View className="w-3" />
             <AppButton
               title={props.confirmLabel}
               type={props.type === 'confirm-danger' ? 'delete' : 'accept'}
               onPress={props.onConfirm}
-              style={tailwind('flex-1')}
+              className="flex-1"
             />
           </View>
         </View>

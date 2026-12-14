@@ -6,6 +6,7 @@ import { NativeStackNavigationProp, NativeStackScreenProps } from '@react-naviga
 import { TimelinePhotoItem } from '../screens/PhotosScreen/types';
 import { PendingShareMetadata } from '../services/AppGroupPendingShareService';
 import { SharedFile } from '../shareExtension/types';
+import type { DriveItemData } from './drive/item';
 import { DraftComposeParams, ForwardComposeParams, MailboxId, ReplyComposeParams } from './mail';
 
 declare global {
@@ -14,6 +15,11 @@ declare global {
     // eslint-disable-next-line @typescript-eslint/no-empty-interface
     interface RootParamList extends RootStackParamList {}
   }
+}
+
+export interface DrivePreviewSourceFolder {
+  folderUuid: string;
+  searchValue: string;
 }
 
 export type RootStackParamList = {
@@ -30,7 +36,11 @@ export type RootStackParamList = {
   DeactivatedAccount: undefined;
   TabExplorer: NavigatorScreenParams<TabExplorerStackParamList>;
   Trash: undefined;
-  DrivePreview: undefined;
+  DrivePreview: {
+    files: DriveItemData[];
+    initialIndex: number;
+    sourceFolder?: DrivePreviewSourceFolder;
+  };
   PhotoPreview: {
     initialId: string;
     items: TimelinePhotoItem[];

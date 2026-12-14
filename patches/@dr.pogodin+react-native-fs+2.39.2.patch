@@ -1,0 +1,20 @@
+diff --git a/node_modules/@dr.pogodin/react-native-fs/ios/ReactNativeFs.mm b/node_modules/@dr.pogodin/react-native-fs/ios/ReactNativeFs.mm
+index 404ae84..d8b71fd 100644
+--- a/node_modules/@dr.pogodin/react-native-fs/ios/ReactNativeFs.mm
++++ b/node_modules/@dr.pogodin/react-native-fs/ios/ReactNativeFs.mm
+@@ -431,6 +431,7 @@ NSMutableDictionary<NSValue*,NSArray*> *pendingPickFilePromises;
+                   resolve:(RCTPromiseResolveBlock)resolve
+                   reject:(RCTPromiseRejectBlock)reject
+ {
++  @autoreleasepool {
+   NSError *error = nil;
+   NSURL *url = [ReactNativeFs pathToUrl:filepath error:&error];
+   if (error) return [[RNFSException fromError:error] reject:reject];
+@@ -567,6 +568,7 @@ NSMutableDictionary<NSValue*,NSArray*> *pendingPickFilePromises;
+   @finally {
+     if (allowed) [url stopAccessingSecurityScopedResource];
+   }
++  }
+ }
+ 
+ - (void) moveFile:(NSString *)from

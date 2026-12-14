@@ -1,9 +1,8 @@
 import { EmailResponse } from '@internxt/sdk/dist/mail/types';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Linking, Pressable, TouchableOpacity, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import type { ShouldStartLoadRequest, WebViewMessageEvent } from 'react-native-webview/lib/WebViewTypes';
-import { useTailwind } from 'tailwind-rn';
 
 import { logger } from '@internxt-mobile/services/common/logger/logger.service';
 import strings from '../../../../assets/lang/strings';
@@ -22,9 +21,9 @@ const QUOTE_TOGGLE_MIN_WIDTH = 34;
 const QUOTE_TOGGLE_HORIZONTAL_PADDING = 8;
 const QUOTE_TOGGLE_LETTER_SPACING = 1;
 const QUOTE_TOGGLE_DOTS = '•••';
+const QUOTE_TOGGLE_TOP_MARGIN = 12;
 
 export const EmailBody = ({ message, bodySource }: { message: EmailResponse; bodySource: EmailBodySource }) => {
-  const tailwind = useTailwind();
   const getColor = useGetColor();
   const [areRemoteImagesAllowed, setAreRemoteImagesAllowed] = useState(false);
   const [isQuoteShown, setIsQuoteShown] = useState(false);
@@ -75,10 +74,8 @@ export const EmailBody = ({ message, bodySource }: { message: EmailResponse; bod
 
   if (bodySource.type === 'encryptedUnreadable') {
     return (
-      <View
-        style={[tailwind('flex-row items-center rounded-lg px-3 py-3'), { backgroundColor: getColor('bg-gray-5') }]}
-      >
-        <AppText style={[tailwind('flex-1 text-sm'), { color: getColor('text-gray-60') }]}>
+      <View className="flex-row items-center rounded-lg px-3 py-3" style={{ backgroundColor: getColor('bg-gray-5') }}>
+        <AppText className="flex-1 text-sm" style={{ color: getColor('text-gray-60') }}>
           {strings.screens.mail.unableToDecryptPreview}
         </AppText>
       </View>
@@ -89,16 +86,14 @@ export const EmailBody = ({ message, bodySource }: { message: EmailResponse; bod
     <View>
       {areImagesBlocked && (
         <View
-          style={[
-            tailwind('mb-3 flex-row items-center justify-between rounded-lg px-3 py-2'),
-            { backgroundColor: getColor('bg-gray-5') },
-          ]}
+          className="mb-3 flex-row items-center justify-between rounded-lg px-3 py-2"
+          style={{ backgroundColor: getColor('bg-gray-5') }}
         >
-          <AppText numberOfLines={2} style={[tailwind('flex-1 pr-3 text-xs'), { color: getColor('text-gray-60') }]}>
+          <AppText numberOfLines={2} className="flex-1 pr-3 text-xs" style={{ color: getColor('text-gray-60') }}>
             {strings.screens.mail.remoteImagesBlocked}
           </AppText>
           <TouchableOpacity accessibilityRole="button" onPress={() => setAreRemoteImagesAllowed(true)}>
-            <AppText style={[tailwind('text-sm'), { color: getColor('text-primary') }]}>
+            <AppText className="text-sm" style={{ color: getColor('text-primary') }}>
               {strings.screens.mail.showRemoteImages}
             </AppText>
           </TouchableOpacity>
@@ -139,8 +134,9 @@ export const EmailBody = ({ message, bodySource }: { message: EmailResponse; bod
             isQuoteShown ? strings.screens.email_detail.hideQuotedText : strings.screens.email_detail.showQuotedText
           }
           onPress={() => setIsQuoteShown(!isQuoteShown)}
+          cssInterop={false}
           style={({ pressed }) => [
-            tailwind('items-center justify-center rounded-full mt-3'),
+            styles.quoteToggle,
             {
               alignSelf: 'flex-start',
               height: QUOTE_TOGGLE_HEIGHT,
@@ -152,13 +148,11 @@ export const EmailBody = ({ message, bodySource }: { message: EmailResponse; bod
         >
           <AppText
             semibold
-            style={[
-              tailwind('text-xs'),
-              {
-                color: getColor('text-gray-60'),
-                letterSpacing: isQuoteShown ? 0 : QUOTE_TOGGLE_LETTER_SPACING,
-              },
-            ]}
+            className="text-xs"
+            style={{
+              color: getColor('text-gray-60'),
+              letterSpacing: isQuoteShown ? 0 : QUOTE_TOGGLE_LETTER_SPACING,
+            }}
           >
             {isQuoteShown ? strings.screens.email_detail.hideQuotedText : QUOTE_TOGGLE_DOTS}
           </AppText>
@@ -167,3 +161,12 @@ export const EmailBody = ({ message, bodySource }: { message: EmailResponse; bod
     </View>
   );
 };
+
+const styles = StyleSheet.create({
+  quoteToggle: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: QUOTE_TOGGLE_HEIGHT / 2,
+    marginTop: QUOTE_TOGGLE_TOP_MARGIN,
+  },
+});

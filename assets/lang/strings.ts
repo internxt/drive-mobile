@@ -186,6 +186,8 @@ const translations = {
         },
         groupHeader: {
           items: 'items',
+          today: 'Today',
+          yesterday: 'Yesterday',
           backingUp: 'Backing up',
           backupPausing: 'Pausing backup',
           backupPaused: 'Backup paused',
@@ -227,7 +229,7 @@ const translations = {
           deletedFromCloud: 'Deleted from the cloud',
           backup: 'Backup',
           uploading: 'Uploading',
-          burstBadge: 'Burst',
+          burstBadge: 'BURST',
           burstIncomplete: 'Burst not fully backed up. Grant full Photos access to back up all burst photos.',
           burstPhotosUnit: 'photos',
           metadata: {
@@ -1443,6 +1445,8 @@ const translations = {
         },
         groupHeader: {
           items: 'elementos',
+          today: 'Hoy',
+          yesterday: 'Ayer',
           backingUp: 'Guardando copia',
           backupPausing: 'Pausando backup',
           backupPaused: 'Copia de seguridad pausada',
@@ -1484,7 +1488,7 @@ const translations = {
           deletedFromCloud: 'Eliminado de la nube',
           backup: 'Copia de seguridad',
           uploading: 'Subiendo',
-          burstBadge: 'Ráfaga',
+          burstBadge: 'BURST',
           burstIncomplete:
             'Ráfaga incompleta. Para respaldar todas las fotos de la ráfaga, concede acceso completo a Fotos.',
           burstPhotosUnit: 'fotos',

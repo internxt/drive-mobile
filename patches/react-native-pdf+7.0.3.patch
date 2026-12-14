@@ -1,0 +1,45 @@
+diff --git a/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfView.java b/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfView.java
+index 9168507..f7b1942 100644
+--- a/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfView.java
++++ b/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfView.java
+@@ -18,6 +18,8 @@ import android.os.Looper;
+ import android.os.ParcelFileDescriptor;
+ import android.util.SizeF;
+ import android.view.View;
++import android.view.ViewParent;
++import android.view.ViewConfiguration;
+ import android.view.ViewGroup;
+ import android.util.Log;
+ import android.net.Uri;
+@@ -93,6 +95,31 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+         super(context, set);
+     }
+ 
++    private float touchStartX;
++    private float touchStartY;
++
++    @Override
++    public boolean dispatchTouchEvent(MotionEvent event) {
++        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
++            touchStartX = event.getX();
++            touchStartY = event.getY();
++        }
++        boolean isPinching = event.getPointerCount() > 1;
++        boolean isZoomedIn = getZoom() > getMinZoom();
++        boolean isVerticalDrag = false;
++        if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
++            float horizontalDistance = Math.abs(event.getX() - touchStartX);
++            float verticalDistance = Math.abs(event.getY() - touchStartY);
++            int touchSlop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
++            isVerticalDrag = verticalDistance > touchSlop && verticalDistance > horizontalDistance;
++        }
++        ViewParent parent = getParent();
++        if (parent != null && (isPinching || isZoomedIn || isVerticalDrag)) {
++            parent.requestDisallowInterceptTouchEvent(true);
++        }
++        return super.dispatchTouchEvent(event);
++    }
++
+     @Override
+     public void onPageChanged(int page, int numberOfPages) {
+         // pdf lib page start from 0, convert it to our page (start from 1)

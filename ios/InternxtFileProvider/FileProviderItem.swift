@@ -162,6 +162,74 @@ class FileProviderItem: NSObject, NSFileProviderItem {
     )
   }
 
+  convenience init?(updatedFile response: MoveFileResponseNew, identifier: NSFileProviderItemIdentifier) {
+    guard let plainName = response.plainName,
+          let folderUuid = response.folderUuid,
+          let updatedAt = response.updatedAt else {
+      return nil
+    }
+    self.init(
+      identifier: identifier,
+      parent: FileProviderItemID.parentIdentifier(folderUuid: folderUuid),
+      name: plainName,
+      kind: .file,
+      metadata: Metadata(
+        fileExtension: response.type,
+        createdAt: response.createdAt,
+        updatedAt: updatedAt,
+        sizeInBytes: response.size
+      )
+    )
+  }
+
+  convenience init?(updatedFile response: UpdateFileResponseNew, identifier: NSFileProviderItemIdentifier) {
+    guard let folderUuid = response.folderUuid,
+          let updatedAt = response.updatedAt else {
+      return nil
+    }
+    self.init(
+      identifier: identifier,
+      parent: FileProviderItemID.parentIdentifier(folderUuid: folderUuid),
+      name: response.plainName,
+      kind: .file,
+      metadata: Metadata(
+        fileExtension: response.type,
+        createdAt: response.createdAt,
+        updatedAt: updatedAt,
+        sizeInBytes: response.size
+      )
+    )
+  }
+
+  convenience init?(updatedFolder response: MoveFolderResponseNew, identifier: NSFileProviderItemIdentifier) {
+    guard let plainName = response.plainName,
+          let parentUuid = response.parentUuid,
+          let updatedAt = response.updatedAt else {
+      return nil
+    }
+    self.init(
+      identifier: identifier,
+      parent: FileProviderItemID.parentIdentifier(folderUuid: parentUuid),
+      name: plainName,
+      kind: .folder,
+      metadata: Metadata(createdAt: response.createdAt, updatedAt: updatedAt)
+    )
+  }
+
+  convenience init?(updatedFolder response: UpdateFolderResponse, identifier: NSFileProviderItemIdentifier) {
+    guard let parentUuid = response.parentUuid,
+          let updatedAt = response.updatedAt else {
+      return nil
+    }
+    self.init(
+      identifier: identifier,
+      parent: FileProviderItemID.parentIdentifier(folderUuid: parentUuid),
+      name: response.plainName,
+      kind: .folder,
+      metadata: Metadata(createdAt: response.createdAt, updatedAt: updatedAt)
+    )
+  }
+
   var itemIdentifier: NSFileProviderItemIdentifier {
     identifier
   }

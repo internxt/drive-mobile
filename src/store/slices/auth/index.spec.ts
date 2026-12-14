@@ -4,13 +4,15 @@ import { configureStore } from '@reduxjs/toolkit';
 import asyncStorageService from '../../../services/AsyncStorageService';
 import authService from '../../../services/AuthService';
 import { clearMailLocalData } from '../../../services/mail/clearMailLocalData';
+import { photosLocalDB } from '../../../services/photos/database/photosLocalDB';
 import { AsyncStorageKey } from '../../../types';
 import { mailActions } from '../mail';
-import authReducer, { authActions, changePasswordThunk, signOutThunk } from './index';
+import authReducer, { authActions, changePasswordThunk, signInThunk, signOutThunk } from './index';
 
 jest.mock('../../../services/mail/clearMailLocalData', () => ({
   clearMailLocalData: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('../../../services/photos/database/photosLocalDB', () => ({ photosLocalDB: { open: jest.fn() } }));
 jest.mock('../photos', () => ({ signOutThunk: jest.fn(() => ({ type: 'photos/signOut' })) }));
 jest.mock('../drive', () => ({ driveActions: { resetState: jest.fn(() => ({ type: 'drive/resetState' })) } }));
 jest.mock('../ui', () => ({ uiActions: { resetState: jest.fn(() => ({ type: 'ui/resetState' })) } }));
@@ -62,6 +64,19 @@ describe('Signing out', () => {
     await store.dispatch(signOutThunk({ reason: 'manual' }) as never);
 
     expect(mailActions.resetState).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Signing in', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  test('when the user signs in, then the photos database accepts writes again', async () => {
+    const store = makeStore();
+    const user = { email: 'someone@example.com', rootFolderId: 'root-uuid' } as unknown as UserSettings;
+
+    await store.dispatch(signInThunk({ user, token: 'token', newToken: 'photos token' }) as never);
+
+    expect(photosLocalDB.open).toHaveBeenCalledTimes(1);
   });
 });
 

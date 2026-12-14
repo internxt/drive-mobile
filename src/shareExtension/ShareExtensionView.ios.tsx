@@ -1,12 +1,12 @@
 import { close, openHostApp } from 'expo-share-extension';
 import { useCallback } from 'react';
 import { ActivityIndicator, View } from 'react-native';
-import { useTailwind } from 'tailwind-rn';
 import { AppPaths } from '../navigation/AppLinks';
 import { useShareExtension } from './hooks/useShareExtension.ios';
 import { useShareUpload } from './hooks/useShareUpload';
 import { DriveScreen } from './screens/DriveScreen';
 import { NotSignedInScreen } from './screens/NotSignedInScreen';
+import { savePendingShareAndOpenLogin } from './services/pendingShareLogin';
 import { ShareThemeProvider } from './ShareThemeProvider';
 import { useShareColors } from './theme';
 
@@ -37,7 +37,6 @@ const ShareExtensionView = ({
   images,
   videos,
 }: ShareExtensionProps) => {
-  const tailwind = useTailwind();
   const colors = useShareColors();
   const { sdkReady, sharedFiles } = useShareExtension({
     photosToken,
@@ -97,12 +96,12 @@ const ShareExtensionView = ({
     );
   } else if (photosToken) {
     content = (
-      <View style={[tailwind('flex-1 items-center justify-center'), { backgroundColor: colors.surface }]}>
+      <View className="flex-1 items-center justify-center" style={{ backgroundColor: colors.surface }}>
         <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );
   } else {
-    content = <NotSignedInScreen onClose={close} onOpenLogin={() => openHostApp(AppPaths.signIn())} />;
+    content = <NotSignedInScreen onClose={close} onOpenLogin={() => savePendingShareAndOpenLogin(sharedFiles)} />;
   }
 
   return <ShareThemeProvider themePreference={themePreference}>{content}</ShareThemeProvider>;

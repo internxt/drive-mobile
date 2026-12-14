@@ -1,7 +1,6 @@
 import { ArrowRightIcon, CheckIcon, XIcon } from 'phosphor-react-native';
-import { ActivityIndicator, Platform, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, TouchableOpacity, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, LinearTransition, useReducedMotion, ZoomIn } from 'react-native-reanimated';
-import { useTailwind } from 'tailwind-rn';
 
 import strings from '../../../../../assets/lang/strings';
 import AppText from '../../../../components/AppText';
@@ -31,7 +30,6 @@ type ComposeHeaderProps = {
 };
 
 export const ComposeHeader = ({ title, canSend, sendPhase, onClose, onSend }: ComposeHeaderProps): JSX.Element => {
-  const tailwind = useTailwind();
   const getColor = useGetColor();
   const isReducedMotion = useReducedMotion();
   const isIdle = sendPhase === 'idle';
@@ -45,39 +43,35 @@ export const ComposeHeader = ({ title, canSend, sendPhase, onClose, onSend }: Co
     <View>
       {Platform.OS === 'ios' && (
         <View
-          style={[
-            tailwind('rounded-full mt-2'),
-            {
-              alignSelf: 'center',
-              width: GRABBER_WIDTH,
-              height: GRABBER_HEIGHT,
-              backgroundColor: getColor('bg-gray-20'),
-            },
-          ]}
+          className="rounded-full mt-2"
+          style={{
+            alignSelf: 'center',
+            width: GRABBER_WIDTH,
+            height: GRABBER_HEIGHT,
+            backgroundColor: getColor('bg-gray-20'),
+          }}
         />
       )}
-      <View style={[tailwind('flex-row items-center px-4 pt-2'), { paddingBottom: HEADER_BOTTOM_PADDING }]}>
-        <View style={tailwind('flex-1 items-start')}>
+      <View className="flex-row items-center px-4 pt-2" style={{ paddingBottom: HEADER_BOTTOM_PADDING }}>
+        <View className="flex-1 items-start">
           <TouchableOpacity
             accessibilityRole="button"
             accessibilityLabel={strings.screens.compose_email.close}
             onPress={onClose}
-            style={[
-              tailwind('items-center justify-center rounded-full'),
-              { width: CLOSE_BUTTON_SIZE, height: CLOSE_BUTTON_SIZE, backgroundColor: getColor('bg-gray-5') },
-            ]}
+            className="items-center justify-center rounded-full"
+            style={{ width: CLOSE_BUTTON_SIZE, height: CLOSE_BUTTON_SIZE, backgroundColor: getColor('bg-gray-5') }}
           >
             <XIcon size={CLOSE_ICON_SIZE} weight="bold" color={getColor('text-gray-80')} />
           </TouchableOpacity>
         </View>
-        <AppText semibold numberOfLines={1} style={[tailwind('text-lg'), { color: getColor('text-gray-100') }]}>
+        <AppText semibold numberOfLines={1} className="text-lg" style={{ color: getColor('text-gray-100') }}>
           {title}
         </AppText>
-        <View style={tailwind('flex-1 flex-row items-center justify-end')}>
+        <View className="flex-1 flex-row items-center justify-end">
           <Animated.View
             layout={isReducedMotion ? undefined : LinearTransition.duration(SEND_BUTTON_RESIZE_DURATION)}
             style={[
-              tailwind('rounded-full items-center justify-center overflow-hidden'),
+              styles.sendButtonContainer,
               {
                 backgroundColor: getColor('text-primary'),
                 opacity: canSend || !isIdle ? 1 : DISABLED_SEND_OPACITY,
@@ -90,19 +84,16 @@ export const ComposeHeader = ({ title, canSend, sendPhase, onClose, onSend }: Co
               accessibilityState={{ disabled: !canSend || !isIdle, busy: sendPhase === 'sending' }}
               disabled={!canSend || !isIdle}
               onPress={onSend}
-              style={[
-                tailwind('flex-row items-center justify-center'),
-                isIdle ? tailwind('pl-4 pr-3.5') : { width: SEND_BUTTON_HEIGHT },
-                { height: SEND_BUTTON_HEIGHT },
-              ]}
+              className={`flex-row items-center justify-center ${isIdle ? 'pl-4 pr-3.5' : ''}`}
+              style={[!isIdle && { width: SEND_BUTTON_HEIGHT }, { height: SEND_BUTTON_HEIGHT }]}
             >
               {isIdle && (
                 <Animated.View
                   entering={FadeIn.duration(SEND_LABEL_FADE_DURATION)}
                   exiting={FadeOut.duration(SEND_LABEL_FADE_DURATION)}
-                  style={tailwind('flex-row items-center')}
+                  style={styles.sendLabel}
                 >
-                  <AppText semibold style={[tailwind('text-base mr-1.5'), { color: getColor('text-white') }]}>
+                  <AppText semibold className="text-base mr-1.5" style={{ color: getColor('text-white') }}>
                     {strings.buttons.send}
                   </AppText>
                   <ArrowRightIcon size={SEND_ICON_SIZE} weight="bold" color={getColor('text-white')} />
@@ -125,3 +116,16 @@ export const ComposeHeader = ({ title, canSend, sendPhase, onClose, onSend }: Co
     </View>
   );
 };
+
+const styles = StyleSheet.create({
+  sendButtonContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: SEND_BUTTON_HEIGHT / 2,
+    overflow: 'hidden',
+  },
+  sendLabel: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+});

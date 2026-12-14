@@ -6,6 +6,7 @@ import Animated, {
   interpolate,
   useAnimatedStyle,
   useSharedValue,
+  ReduceMotion,
   withDelay,
   withTiming,
 } from 'react-native-reanimated';
@@ -74,7 +75,7 @@ export const DriveSelectionToolbar = ({
 
   useEffect(() => {
     visibility.value = visible
-      ? withDelay(TAB_BAR_COLLAPSE_DURATION_MS, withTiming(VISIBILITY_SHOWN, SHOW_TIMING))
+      ? withDelay(TAB_BAR_COLLAPSE_DURATION_MS, withTiming(VISIBILITY_SHOWN, SHOW_TIMING), ReduceMotion.Never)
       : withTiming(VISIBILITY_HIDDEN, HIDE_TIMING);
   }, [visible]);
 

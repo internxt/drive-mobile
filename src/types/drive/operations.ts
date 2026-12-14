@@ -55,6 +55,7 @@ export interface UploadingFile {
  * File currently being downloaded (tracked in state)
  */
 export interface DownloadingFile {
+  requestId: string;
   data: {
     uuid: string;
     fileId: string;
@@ -65,9 +66,9 @@ export interface DownloadingFile {
   };
   downloadProgress: number;
   decryptProgress: number;
+  hasDownloadStarted: boolean;
   downloadedFilePath?: string;
   error?: string;
-  retry?: () => Promise<void>;
   status: 'idle' | 'cancelling' | 'cancelled';
 }
 

@@ -1,6 +1,5 @@
 import { ArrowBendDoubleUpLeftIcon, ArrowBendUpLeftIcon, ArrowBendUpRightIcon, type Icon } from 'phosphor-react-native';
-import { Pressable, View } from 'react-native';
-import { useTailwind } from 'tailwind-rn';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import strings from '../../../../assets/lang/strings';
 import AppText from '../../../components/AppText';
@@ -17,6 +16,7 @@ const BUTTON_GAP = 2;
 const CAPSULE_PADDING = 4;
 const REPLY_BUTTON_TRAILING_PADDING = 20;
 const CAPSULE_SHADOW = '0px 8px 28px rgba(0, 0, 0, 0.12), 0px 0px 0px 1px rgba(0, 0, 0, 0.05)';
+const REPLY_BUTTON_LEADING_PADDING = 16;
 
 export const ReplyCapsule = ({
   isBusy,
@@ -33,7 +33,6 @@ export const ReplyCapsule = ({
   onReplyAll: () => void;
   onForward: () => void;
 }) => {
-  const tailwind = useTailwind();
   const getColor = useGetColor();
   const { actions } = strings.screens.email_detail;
 
@@ -43,8 +42,9 @@ export const ReplyCapsule = ({
       accessibilityLabel={label}
       disabled={isBusy}
       onPress={onPress}
+      cssInterop={false}
       style={({ pressed }) => [
-        tailwind('items-center justify-center rounded-full'),
+        styles.iconButton,
         {
           marginLeft: BUTTON_GAP,
           width: BUTTON_SIZE,
@@ -60,25 +60,25 @@ export const ReplyCapsule = ({
   return (
     <View
       pointerEvents="box-none"
-      style={[tailwind('absolute items-center'), { left: 0, right: 0, bottom: REPLY_CAPSULE_BOTTOM }]}
+      className="absolute items-center"
+      style={{ left: 0, right: 0, bottom: REPLY_CAPSULE_BOTTOM }}
     >
       <View
-        style={[
-          tailwind('flex-row items-center rounded-full'),
-          {
-            padding: CAPSULE_PADDING,
-            backgroundColor: getColor('bg-surface'),
-            boxShadow: CAPSULE_SHADOW,
-            opacity: isBusy ? DISABLED_OPACITY : 1,
-          },
-        ]}
+        className="flex-row items-center rounded-full"
+        style={{
+          padding: CAPSULE_PADDING,
+          backgroundColor: getColor('bg-surface'),
+          boxShadow: CAPSULE_SHADOW,
+          opacity: isBusy ? DISABLED_OPACITY : 1,
+        }}
       >
         <Pressable
           accessibilityRole="button"
           disabled={isBusy}
           onPress={onReply}
+          cssInterop={false}
           style={({ pressed }) => [
-            tailwind('flex-row items-center rounded-full pl-4'),
+            styles.replyButton,
             {
               paddingRight: REPLY_BUTTON_TRAILING_PADDING,
               height: BUTTON_SIZE,
@@ -87,7 +87,7 @@ export const ReplyCapsule = ({
           ]}
         >
           <ArrowBendUpLeftIcon size={REPLY_ICON_SIZE} weight="bold" color={getColor('text-white')} />
-          <AppText semibold style={[tailwind('ml-2 text-base'), { color: getColor('text-white') }]}>
+          <AppText semibold className="ml-2 text-base" style={{ color: getColor('text-white') }}>
             {actions.reply}
           </AppText>
         </Pressable>
@@ -97,3 +97,17 @@ export const ReplyCapsule = ({
     </View>
   );
 };
+
+const styles = StyleSheet.create({
+  iconButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: BUTTON_SIZE / 2,
+  },
+  replyButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: BUTTON_SIZE / 2,
+    paddingLeft: REPLY_BUTTON_LEADING_PADDING,
+  },
+});
