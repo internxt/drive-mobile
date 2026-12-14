@@ -110,7 +110,7 @@ export const EmailDetailScreen = ({ route, navigation }: MailScreenProps<'EmailD
       const sorted = [...messages].sort((a, b) => new Date(a.receivedAt).getTime() - new Date(b.receivedAt).getTime());
       const resolved = await Promise.all(sorted.map((message) => resolveMessage(message)));
       setThread(resolved);
-      const latest = sorted[sorted.length - 1];
+      const latest = sorted.at(-1);
       setExpandedMessageIds(latest ? [latest.id] : []);
       setIsThreadGapOpen(false);
     } catch (error) {

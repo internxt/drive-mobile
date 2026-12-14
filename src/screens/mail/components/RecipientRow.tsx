@@ -62,8 +62,9 @@ export const RecipientRow = ({
   };
 
   const onKeyPress = ({ nativeEvent }: TextInputKeyPressEvent) => {
-    if (nativeEvent.key === 'Backspace' && pendingText.length === 0 && recipients.length > 0) {
-      onRemoveRecipient(recipients[recipients.length - 1]);
+    const lastRecipient = recipients.at(-1);
+    if (nativeEvent.key === 'Backspace' && pendingText.length === 0 && lastRecipient !== undefined) {
+      onRemoveRecipient(lastRecipient);
     }
   };
 

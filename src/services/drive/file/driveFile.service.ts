@@ -438,7 +438,7 @@ class DriveFileService {
     fileExtension: string,
   ): Promise<Thumbnail | null> {
     try {
-      const generatedThumbnail = await imageService.generateThumbnail(filePath.replace(/ /g, '%20'), {
+      const generatedThumbnail = await imageService.generateThumbnail(filePath.replaceAll(' ', '%20'), {
         extension: fileExtension,
         thumbnailFormat: SaveFormat.JPEG,
         outputPath: fileSystemService.tmpFilePath(`${uuid.v4()}.${SaveFormat.JPEG}`),

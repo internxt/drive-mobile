@@ -9,7 +9,7 @@ interface PendingThumbnailTask {
 
 export class CloudThumbnailQueue {
   private runningCount = 0;
-  private pendingTasks: PendingThumbnailTask[] = [];
+  private readonly pendingTasks: PendingThumbnailTask[] = [];
 
   constructor(private readonly maxConcurrent: number = MAX_CONCURRENT_THUMBNAIL_DOWNLOADS) {}
 

@@ -72,9 +72,9 @@ const DebugNotificationsWidget = (props: DebugNotificationsWidgetProps): JSX.Ele
 
       <View className="h-3"></View>
       <View className="flex flex-row flex-wrap">
-        {notifications.map((info, index) => {
+        {notifications.map((info) => {
           return (
-            <View className="w-1/2" key={index}>
+            <View className="w-1/2" key={info.type}>
               <AppButton
                 onPress={() => onNotificationButtonPressed(info)}
                 title={
