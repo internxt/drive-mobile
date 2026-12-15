@@ -42,7 +42,7 @@ class StorageService {
   }
 
   public async getFolderMetadata(folderUuid: string): Promise<FolderMeta> {
-    return this.sdk.storageV2.getFolderMeta(folderUuid) as unknown as Promise<FolderMeta>;
+    return this.sdk.storageV2.getFolderMeta(folderUuid);
   }
 
   public async getFolderAncestors(folderUuid: string): Promise<FolderAncestor[]> {

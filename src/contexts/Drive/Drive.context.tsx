@@ -13,7 +13,7 @@ import { NotificationType } from '@internxt-mobile/types/index';
 import { AppStateStatus, NativeEventSubscription } from 'react-native';
 
 import { driveFolderService } from '@internxt-mobile/services/drive/folder';
-import { mapFileWithIsFolder, mapFolderWithIsFolder } from 'src/helpers/driveItemMappers';
+import { mapFileWithIsFolder, mapFolderWithIsFolder, mapThumbnail } from 'src/helpers/driveItemMappers';
 
 export type DriveFoldersTreeNode = {
   name: string;
@@ -226,7 +226,7 @@ export const DriveContextProvider: React.FC<DriveContextProviderProps> = ({ chil
         updatedAt: file.updatedAt.toString(),
         status: file.status,
         size: Number(file.size),
-        thumbnails: (file.thumbnails ?? []) as unknown as Thumbnail[],
+        thumbnails: (file.thumbnails ?? []).map(mapThumbnail),
       }),
     );
   };

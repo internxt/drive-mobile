@@ -95,7 +95,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ visible, o
         folderUuid: folderUuid,
         parentUuid: parentFolder?.uuid ?? '',
         parentFolderName: parentFolder?.plainName ?? 'Drive',
-        folderName: folderMeta.plainName,
+        folderName: folderMeta.plainName ?? undefined,
       });
     } catch (error) {
       errorService.reportError(error);

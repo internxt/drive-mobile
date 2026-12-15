@@ -1,13 +1,17 @@
 import { SharedFiles, SharedFolders } from '@internxt-mobile/types/drive/shared';
-import { TrashItem } from '../services/drive/trash';
+import type { components } from '@internxt/sdk/dist/schema';
+import { TrashFileItem, TrashFolderItem } from '../services/drive/trash';
 import {
   mapFileWithIsFolder,
   mapFolderWithIsFolder,
   mapSharedFile,
   mapSharedFolder,
+  mapThumbnail,
   mapTrashFile,
   mapTrashFolder,
 } from './driveItemMappers';
+
+type ThumbnailDto = components['schemas']['ThumbnailDto'];
 
 describe('Drive item mappers', () => {
   describe('Generic mappers', () => {
@@ -84,39 +88,59 @@ describe('Drive item mappers', () => {
   });
 
   describe('Trash item mappers', () => {
+    const buildTrashFile = (overrides: Partial<TrashFileItem> = {}): TrashFileItem => ({
+      fileId: 'file-id',
+      folder: null,
+      type: 'pdf',
+      size: '1024',
+      bucket: 'bucket-id',
+      encryptVersion: '03-aes',
+      userId: 1,
+      user: null,
+      modificationTime: new Date('2025-12-17'),
+      createdAt: new Date('2025-12-16'),
+      updatedAt: new Date('2025-12-17'),
+      folderUuid: 'folder-uuid',
+      uuid: 'trash-file-uuid',
+      plainName: 'Deleted File.pdf',
+      ...overrides,
+    });
+
+    const buildTrashFolder = (overrides: Partial<TrashFolderItem> = {}): TrashFolderItem => ({
+      type: 'folder',
+      parentUuid: 'parent-uuid',
+      parent: {},
+      bucket: 'bucket-id',
+      userId: 1,
+      encryptVersion: '03-aes',
+      createdAt: '2025-12-16',
+      updatedAt: '2025-12-17',
+      uuid: 'trash-folder-uuid',
+      plainName: 'Deleted Folder',
+      size: 0,
+      creationTime: '2025-12-16',
+      modificationTime: '2025-12-17',
+      status: 'TRASHED',
+      ...overrides,
+    });
+
     describe('mapTrashFile', () => {
       it('when mapping a trash file, then it is marked as a file', () => {
-        const trashFile = {
-          id: 1,
-          name: 'encrypted-name',
-          plainName: 'Deleted File.pdf',
-          type: 'pdf',
-          size: 1024,
-        } as unknown as TrashItem;
-
-        const result = mapTrashFile(trashFile);
+        const result = mapTrashFile(buildTrashFile());
 
         expect(result.isFolder).toBe(false);
       });
 
       it('when mapping a trash file, then it preserves all properties', () => {
-        const trashFile = {
-          id: 2,
+        const result = mapTrashFile(
+          buildTrashFile({ uuid: 'trash-file-uuid', plainName: 'File.txt', type: 'txt', size: '512' }),
+        );
+
+        expect(result).toMatchObject({
           uuid: 'trash-file-uuid',
           plainName: 'File.txt',
           type: 'txt',
-          size: 512,
-          deletedAt: '2025-12-18',
-        } as unknown as TrashItem;
-
-        const result = mapTrashFile(trashFile);
-
-        expect(result).toMatchObject({
-          id: 2,
-          uuid: 'trash-file-uuid',
-          type: 'txt',
-          size: 512,
-          deletedAt: '2025-12-18',
+          size: '512',
         });
         expect(result.isFolder).toBe(false);
       });
@@ -124,37 +148,52 @@ describe('Drive item mappers', () => {
 
     describe('mapTrashFolder', () => {
       it('when mapping a trash folder, then it sets isFolder: true', () => {
-        const trashFolder = {
-          id: 1,
-          name: 'Deleted Folder',
-          type: 'folder',
-          parentUuid: 'parent-uuid',
-        } as unknown as TrashItem;
-
-        const result = mapTrashFolder(trashFolder);
+        const result = mapTrashFolder(buildTrashFolder());
 
         expect(result.isFolder).toBe(true);
       });
 
       it('when mapping a trash folder, then it preserves all properties', () => {
-        const trashFolder = {
-          id: 3,
-          uuid: 'trash-folder-uuid',
-          name: 'Old Folder',
-          parentUuid: 'parent-uuid-123',
-          deletedAt: '2025-12-18',
-        } as unknown as TrashItem;
-
-        const result = mapTrashFolder(trashFolder);
+        const result = mapTrashFolder(
+          buildTrashFolder({ uuid: 'trash-folder-uuid', plainName: 'Old Folder', parentUuid: 'parent-uuid-123' }),
+        );
 
         expect(result).toMatchObject({
-          id: 3,
           uuid: 'trash-folder-uuid',
-          name: 'Old Folder',
+          plainName: 'Old Folder',
           parentUuid: 'parent-uuid-123',
-          deletedAt: '2025-12-18',
         });
         expect(result.isFolder).toBe(true);
+      });
+    });
+  });
+
+  describe('Thumbnail mapper', () => {
+    test('when an API thumbnail is mapped, then its sizes, bucket and file keep their values in the local fields', () => {
+      const thumbnail: ThumbnailDto = {
+        id: 7,
+        fileId: 0,
+        fileUuid: 'file-uuid',
+        maxWidth: 320,
+        maxHeight: 240,
+        type: 'png',
+        size: 4096,
+        bucketId: 'bucket-id',
+        bucketFile: 'bucket-file-id',
+        encryptVersion: '03-aes',
+        createdAt: '2025-12-16T00:00:00.000Z',
+        updatedAt: '2025-12-17T00:00:00.000Z',
+      };
+
+      expect(mapThumbnail(thumbnail)).toEqual({
+        id: 7,
+        max_width: 320,
+        max_height: 240,
+        type: 'png',
+        size: 4096,
+        bucket_id: 'bucket-id',
+        bucket_file: 'bucket-file-id',
+        encrypt_version: '03-aes',
       });
     });
   });

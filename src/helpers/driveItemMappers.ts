@@ -1,5 +1,9 @@
 import { SharedFiles, SharedFolders } from '@internxt-mobile/types/drive/shared';
-import { TrashItem } from '../services/drive/trash';
+import type { Thumbnail } from '@internxt-mobile/types/drive/file';
+import type { components } from '@internxt/sdk/dist/schema';
+import { TrashFileItem, TrashFolderItem } from '../services/drive/trash';
+
+type ThumbnailDto = components['schemas']['ThumbnailDto'];
 
 /**
  * Adds isFolder field to a file item
@@ -20,7 +24,7 @@ export const mapFolderWithIsFolder = <T extends object>(folder: T): T & { isFold
 /**
  * Maps trash files
  */
-export const mapTrashFile = (file: TrashItem) => ({
+export const mapTrashFile = (file: TrashFileItem) => ({
   ...file,
   isFolder: false,
 });
@@ -28,7 +32,7 @@ export const mapTrashFile = (file: TrashItem) => ({
 /**
  * Maps trash folders
  */
-export const mapTrashFolder = (folder: TrashItem) => ({
+export const mapTrashFolder = (folder: TrashFolderItem) => ({
   ...folder,
   isFolder: true,
 });
@@ -47,4 +51,18 @@ export const mapSharedFile = (file: SharedFiles) => ({
 export const mapSharedFolder = (folder: SharedFolders) => ({
   ...folder,
   isFolder: true,
+});
+
+/**
+ * Maps an API thumbnail to the local thumbnail shape
+ */
+export const mapThumbnail = (thumbnail: ThumbnailDto): Thumbnail => ({
+  id: thumbnail.id,
+  max_width: thumbnail.maxWidth,
+  max_height: thumbnail.maxHeight,
+  type: thumbnail.type,
+  size: thumbnail.size,
+  bucket_id: thumbnail.bucketId,
+  bucket_file: thumbnail.bucketFile,
+  encrypt_version: thumbnail.encryptVersion,
 });
