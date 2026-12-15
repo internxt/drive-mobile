@@ -3,6 +3,7 @@ import Modal from 'react-native-modal';
 
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useCloseOnBackPress } from 'src/hooks/common/useCloseOnBackPress/useCloseOnBackPress';
 import { INCREASED_TOUCH_AREA } from 'src/styles/global';
 import useGetColor from '../../../hooks/useColor';
 import { cssInterop } from 'nativewind';
@@ -37,12 +38,13 @@ const BottomModal = (props: BottomModalProps): JSX.Element => {
 
   const statusBarStyle = isDark ? 'light' : 'dark';
 
+  useCloseOnBackPress(props.isOpen, props.onClosed, props.backButtonClose ?? true);
+
   return (
     <Modal
       isVisible={props.isOpen}
       onModalHide={props.onClosed}
       onBackdropPress={(props.backdropPressToClose ?? true) ? props.onClosed : undefined}
-      onBackButtonPress={(props.backButtonClose ?? true) ? props.onClosed : undefined}
       style={[{ margin: 0, justifyContent: 'flex-start' }, props.modalStyle]}
       animationIn="slideInUp"
       animationOut="slideOutDown"

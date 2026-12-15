@@ -3,6 +3,7 @@ import { TouchableHighlight, TouchableWithoutFeedback, View } from 'react-native
 import Modal from 'react-native-modal';
 
 import AppText from 'src/components/AppText';
+import { useCloseOnBackPress } from 'src/hooks/common/useCloseOnBackPress/useCloseOnBackPress';
 import RunOutImage from '../../../../assets/images/modals/runout.svg';
 import strings from '../../../../assets/lang/strings';
 import { openUrl } from '../../../helpers/utils';
@@ -46,12 +47,13 @@ function RunOutOfStorageModal(): JSX.Element {
     dispatch(uiActions.setShowRunOutSpaceModal(false));
   };
 
+  useCloseOnBackPress(showRunOutOfSpaceModal, handleClose);
+
   return (
     <Modal
       isVisible={showRunOutOfSpaceModal}
       onModalHide={handleClose}
       onBackdropPress={handleClose}
-      onBackButtonPress={handleClose}
       style={{ margin: 0, justifyContent: 'flex-end' }}
       animationIn="slideInUp"
       animationOut="slideOutDown"
