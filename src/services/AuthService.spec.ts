@@ -2,13 +2,16 @@ import { AsyncStorageKey } from '../types';
 
 const mockSecurityDetails = jest.fn();
 const mockChangePassword = jest.fn();
+const mockStoreTwoFactorAuthKey = jest.fn();
+const mockPhotosToken = 'the photos token for two-factor';
 
 jest.mock('./common/sdk/SdkManager', () => ({
   SdkManager: {
     getInstance: jest.fn(() => ({
       get authV2() {
-        return { securityDetails: mockSecurityDetails };
+        return { securityDetails: mockSecurityDetails, storeTwoFactorAuthKey: mockStoreTwoFactorAuthKey };
       },
+      getApiSecurity: () => ({ newToken: mockPhotosToken }),
       get usersV2() {
         return { changePassword: mockChangePassword };
       },
@@ -177,5 +180,23 @@ describe('Changing the account password', () => {
       authService.doChangePassword({ password: 'the old one', newPassword: 'the new one' }),
     ).rejects.toThrow();
     expect(mockChangePassword).not.toHaveBeenCalled();
+  });
+});
+
+describe('Enabling two-factor authentication', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockStoreTwoFactorAuthKey.mockResolvedValue(undefined);
+  });
+
+  test('when two-factor authentication is enabled, then the password is sent hashed with the salt the server holds and encrypted', async () => {
+    await authService.enable2FA('the stored salt', 'the account password', 'the backup key', '123456');
+
+    expect(mockStoreTwoFactorAuthKey).toHaveBeenCalledWith(
+      'the backup key',
+      '123456',
+      'encrypted(hash(the account password, decrypted(the stored salt)))',
+      mockPhotosToken,
+    );
   });
 });
