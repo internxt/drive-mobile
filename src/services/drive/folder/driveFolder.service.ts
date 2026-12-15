@@ -139,7 +139,7 @@ class DriveFolderService {
     return this.sdk.storageV2.checkDuplicatedFolders({
       folderUuid: parentFolderUuid,
       folderNamesList,
-    }) as Promise<CheckDuplicatedFoldersResponse>;
+    }) as unknown as Promise<CheckDuplicatedFoldersResponse>;
   }
 
   public async moveFolder({

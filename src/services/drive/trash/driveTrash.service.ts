@@ -41,7 +41,7 @@ class DriveTrashService {
     );
 
     return {
-      items: result.map(mapTrashFolder),
+      items: (result as unknown as TrashItem[]).map(mapTrashFolder),
       hasMore: TRASH_ITEMS_LIMIT === result.length,
     };
   }

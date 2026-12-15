@@ -21,6 +21,7 @@ const createMockUser = (overrides?: Partial<UserSettings>): UserSettings => ({
   teams: false,
   hasReferralsProgram: false,
   backupsBucket: null,
+  photosBucket: null,
   avatar: null,
   emailVerified: true,
   appSumoDetails: null,

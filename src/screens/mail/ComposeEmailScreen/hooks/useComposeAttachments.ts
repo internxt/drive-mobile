@@ -1,4 +1,3 @@
-import type { AttachmentRef } from '@internxt/sdk/dist/mail/types';
 import { base64ToUint8Array, genSymmetricKey, uint8ArrayToBase64 } from 'internxt-crypto';
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -10,7 +9,7 @@ import { isAttachmentTooLarge } from '@internxt-mobile/services/mail/attachmentL
 import { describeErrorForLog, readHttpStatus } from '@internxt-mobile/services/mail/errorDescription';
 import { AttachmentTooLargeError, AttachmentUploadAbortedError } from '@internxt-mobile/services/mail/errors';
 import { uploadAttachment } from '@internxt-mobile/services/mail/mailCrypto.service';
-import { MailAttachment, UploadedAttachments } from '../../../../types/mail';
+import { MailAttachment, OutgoingAttachmentRef, UploadedAttachments } from '../../../../types/mail';
 
 export const ATTACHMENT_UPLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -19,7 +18,7 @@ type AttachmentUploadFailure = 'tooLarge' | 'notUploaded';
 export type ComposeAttachment =
   | { id: string; name: string; status: 'uploading'; file: MailAttachment }
   | { id: string; name: string; status: 'failed'; file: MailAttachment; failure: AttachmentUploadFailure }
-  | { id: string; name: string; status: 'uploaded'; uploadedAttachment: AttachmentRef };
+  | { id: string; name: string; status: 'uploaded'; uploadedAttachment: OutgoingAttachmentRef };
 
 type ComposeAttachmentsState = {
   attachmentsSessionKey: string;

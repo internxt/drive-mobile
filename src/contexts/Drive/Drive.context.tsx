@@ -226,8 +226,7 @@ export const DriveContextProvider: React.FC<DriveContextProviderProps> = ({ chil
         updatedAt: file.updatedAt.toString(),
         status: file.status,
         size: Number(file.size),
-        // @ts-expect-error - API is returning thumbnails, missing from SDK
-        thumbnails: file.thumbnails ?? [],
+        thumbnails: (file.thumbnails ?? []) as unknown as Thumbnail[],
       }),
     );
   };
