@@ -190,4 +190,31 @@ describe('Enabling two-factor authentication', () => {
     expect(authService.getSecurityDetails).not.toHaveBeenCalled();
     expect(authService.enable2FA).not.toHaveBeenCalled();
   });
+
+  test('when the user confirms the code with a password in the session, then the password and the stored salt are sent to enable two-factor authentication', async () => {
+    jest.clearAllMocks();
+    (authService.getSecurityDetails as jest.Mock)
+      .mockResolvedValueOnce({ encryptedSalt: 'the stored salt', tfaEnabled: false })
+      .mockResolvedValueOnce({ encryptedSalt: 'the stored salt', tfaEnabled: true });
+    const store = makeStore();
+    store.dispatch(
+      authActions.setSignInData({
+        token: 'an access token',
+        photosToken: 'a photos token',
+        user: { email: 'someone@example.com' } as unknown as UserSettings,
+      }),
+    );
+    store.dispatch(authActions.setSessionPassword('the session password'));
+
+    const result = await store.dispatch(enableTwoFactorThunk({ backupKey: 'the backup key', code: '123456' }) as never);
+
+    expect((result as { type: string }).type).toBe('auth/enableTwoFactor/fulfilled');
+    expect(authService.enable2FA).toHaveBeenCalledWith(
+      'the stored salt',
+      'the session password',
+      'the backup key',
+      '123456',
+    );
+    expect(store.getState().auth.securityDetails).toEqual({ encryptedSalt: 'the stored salt', tfaEnabled: true });
+  });
 });
