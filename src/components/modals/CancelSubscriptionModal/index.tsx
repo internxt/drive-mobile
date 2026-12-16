@@ -63,12 +63,7 @@ const CancelSubscriptionModal = (props: BaseModalProps & { onSubscriptionCancell
             </AppText>
           </View>
           <View className="mt-5">
-            <StorageUsageBar
-              className="mt-5"
-              usageBytes={usage}
-              limitBytes={limit}
-              selectedStorageBytes={FREE_STORAGE}
-            />
+            <StorageUsageBar usageBytes={usage} limitBytes={limit} selectedStorageBytes={FREE_STORAGE} />
           </View>
         </View>
       )}

@@ -92,8 +92,10 @@ const DownloadingThumbnail = ({
   );
 };
 
-export const getPreviewFileName = (driveFile: DriveItemData) =>
-  `${driveFile.name || ''}${driveFile.type ? `.${driveFile.type}` : ''}`;
+export const getPreviewFileName = (driveFile: DriveItemData) => {
+  const extensionSuffix = driveFile.type ? `.${driveFile.type}` : '';
+  return `${driveFile.name || ''}${extensionSuffix}`;
+};
 
 interface DrivePreviewPageProps {
   driveFile: DriveItemData;

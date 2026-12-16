@@ -1,13 +1,10 @@
 import prettysize from 'prettysize';
 import { useState } from 'react';
-import { StyleProp, View, ViewStyle } from 'react-native';
+import { View } from 'react-native';
 import { getLineHeight } from 'src/styles/global';
 import AppText from '../AppText';
 import DashedLine from '../../../assets/icons/dashed-line.svg';
-import { cssInterop } from 'nativewind';
 interface StorageUsageBarProps {
-  style?: StyleProp<ViewStyle>;
-  className?: string;
   usageBytes: number;
   limitBytes: number;
   selectedStorageBytes: number;
@@ -71,7 +68,5 @@ const StorageUsageBar = (props: StorageUsageBarProps) => {
     </View>
   );
 };
-
-cssInterop(StorageUsageBar, { className: 'style' });
 
 export default StorageUsageBar;

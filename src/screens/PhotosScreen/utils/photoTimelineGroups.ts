@@ -122,8 +122,7 @@ export const groupAssetsByDate = (
 
     const cachedItem = cache?.itemsByAsset.get(asset);
     const isCachedItemCurrent =
-      cachedItem !== undefined &&
-      cachedItem.backupState === getBackupState(asset, syncedIds, cloudDeletedIds) &&
+      cachedItem?.backupState === getBackupState(asset, syncedIds, cloudDeletedIds) &&
       cachedItem.isBurst === (burstRepresentativeIdSet?.has(asset.id) ?? false) &&
       cachedItem.isBurstUploadIncomplete === (incompleteBurstIdSet?.has(asset.id) ?? false);
     const item = isCachedItemCurrent
@@ -137,7 +136,7 @@ export const groupAssetsByDate = (
   const groups = Array.from(groupMap.entries()).map(([key, { label, photos }]) => {
     const cachedGroup = cache?.groupsById.get(key);
     const resolvedGroup =
-      cachedGroup && cachedGroup.label === label && isSamePhotoList(cachedGroup.photos, photos)
+      cachedGroup?.label === label && isSamePhotoList(cachedGroup.photos, photos)
         ? cachedGroup
         : { id: key, label, photos };
     nextGroupsById.set(key, resolvedGroup);
@@ -360,6 +359,31 @@ export const mergeCloudIntoGroups = (
     .map(({ group }) => group);
 };
 
+const removeWithheldPhotos = ({
+  photos,
+  displayedPhotoIds,
+  firstVisiblePhotoId,
+}: {
+  photos: TimelinePhotoItem[];
+  displayedPhotoIds: Set<string>;
+  firstVisiblePhotoId: string;
+}): { keptPhotos: TimelinePhotoItem[]; hasReachedFirstVisiblePhoto: boolean } => {
+  const keptPhotos: TimelinePhotoItem[] = [];
+  let hasReachedFirstVisiblePhoto = false;
+
+  for (const photo of photos) {
+    if (photo.id === firstVisiblePhotoId) {
+      hasReachedFirstVisiblePhoto = true;
+    }
+    if (!hasReachedFirstVisiblePhoto && !displayedPhotoIds.has(photo.id)) {
+      continue;
+    }
+    keptPhotos.push(photo);
+  }
+
+  return { keptPhotos, hasReachedFirstVisiblePhoto };
+};
+
 /**
  * Removes from `groups` the photos missing from `displayedPhotoIds` that come before
  * `firstVisiblePhotoId`, and drops the groups left empty. Returns `groups` unchanged when nothing is
@@ -384,16 +408,14 @@ export const withholdPhotosInsertedAbove = ({
       continue;
     }
 
-    const keptPhotos: TimelinePhotoItem[] = [];
-    for (const photo of timelineGroup.group.photos) {
-      if (photo.id === firstVisiblePhotoId) {
-        isBeforeFirstVisiblePhoto = false;
-      }
-      if (isBeforeFirstVisiblePhoto && !displayedPhotoIds.has(photo.id)) {
-        hasWithheldPhotos = true;
-        continue;
-      }
-      keptPhotos.push(photo);
+    const { keptPhotos, hasReachedFirstVisiblePhoto } = removeWithheldPhotos({
+      photos: timelineGroup.group.photos,
+      displayedPhotoIds,
+      firstVisiblePhotoId,
+    });
+    isBeforeFirstVisiblePhoto = !hasReachedFirstVisiblePhoto;
+    if (keptPhotos.length !== timelineGroup.group.photos.length) {
+      hasWithheldPhotos = true;
     }
 
     if (keptPhotos.length === timelineGroup.group.photos.length) {

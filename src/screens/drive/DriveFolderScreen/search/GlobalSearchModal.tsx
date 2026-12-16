@@ -90,7 +90,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ visible, o
         resetPagination: true,
       });
       onClose();
-      const parentFolder = ancestors.length > 0 ? ancestors[ancestors.length - 1] : null;
+      const parentFolder = ancestors.at(-1);
       navigation.push('DriveFolder', {
         folderUuid: folderUuid,
         parentUuid: parentFolder?.uuid ?? '',

@@ -850,14 +850,11 @@ class PhotosLocalDB {
     if (pairedVideoEntries.length === 0) {
       return;
     }
-    await sqliteService.transaction(DB_NAME, async (tx) => {
-      for (const entry of pairedVideoEntries) {
-        await tx.executeSql(cloudAssetTable.statements.linkPhotoToPairedVideo, [
-          entry.remoteFileId,
-          entry.pairedRemoteFileId,
-        ]);
-      }
-    });
+    await sqliteService.executeBulk(
+      DB_NAME,
+      cloudAssetTable.statements.linkPhotoToPairedVideo,
+      pairedVideoEntries.map((entry) => [entry.remoteFileId, entry.pairedRemoteFileId]),
+    );
   }
 
   async getCloudAssetById(remoteFileId: string): Promise<CloudAssetEntry | null> {

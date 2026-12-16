@@ -978,19 +978,16 @@ describe('photosLocalDB cloud asset methods', () => {
   });
 
   test('when a delta restores only the video of a live photo whose pairing was cleared, then the photo is linked to the video again', async () => {
-    const executeSql = jest.fn();
-    mockSqlite.transaction.mockImplementation(async (_name, scope) => {
-      await scope({ executeSql });
-    });
-
     await photosLocalDB.linkPhotosToPairedVideos([
       { remoteFileId: 'video-1', livePhotoRole: 'paired_video', pairedRemoteFileId: 'photo-1' } as CloudAssetEntry,
       { remoteFileId: 'other-1', livePhotoRole: null, pairedRemoteFileId: null } as CloudAssetEntry,
     ]);
 
-    expect(executeSql.mock.calls).toEqual([
-      [cloudAssetTable.statements.linkPhotoToPairedVideo, ['video-1', 'photo-1']],
-    ]);
+    expect(mockSqlite.executeBulk).toHaveBeenCalledWith(
+      'photos_sync.db',
+      cloudAssetTable.statements.linkPhotoToPairedVideo,
+      [['video-1', 'photo-1']],
+    );
   });
 
   test('when a delta brings no paired videos, then no photo pairing update runs', async () => {
@@ -998,7 +995,7 @@ describe('photosLocalDB cloud asset methods', () => {
       { remoteFileId: 'other-1', livePhotoRole: null, pairedRemoteFileId: null } as CloudAssetEntry,
     ]);
 
-    expect(mockSqlite.transaction).not.toHaveBeenCalled();
+    expect(mockSqlite.executeBulk).not.toHaveBeenCalled();
   });
 
   test('when synced remote file ids are fetched, then the result is a set of all returned ids', async () => {

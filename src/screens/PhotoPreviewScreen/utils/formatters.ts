@@ -13,7 +13,7 @@ export const formatDimensions = (width: number, height: number): string => `${wi
 
 export const formatExtension = (filename: string): string => {
   const parts = filename.split('.');
-  return parts.length > 1 ? (parts[parts.length - 1]?.toUpperCase() ?? '') : '';
+  return parts.length > 1 ? (parts.at(-1)?.toUpperCase() ?? '') : '';
 };
 
 export const formatHeaderDate = (ms: number): string =>

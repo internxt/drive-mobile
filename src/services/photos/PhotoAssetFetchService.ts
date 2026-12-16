@@ -15,11 +15,11 @@ import { splitFileNameAndExtension } from './PhotoUploadService.utils';
 
 const getCacheDir = () => fileSystemService.getCacheDir() + '/photo_preview/';
 const getShareTempDir = () => fileSystemService.getCacheDir() + '/photo_share/';
-const assetIdToFileName = (id: string, ext: string) => `${id.replace(/\//g, '_')}.${ext}`;
+const assetIdToFileName = (id: string, ext: string) => `${id.replaceAll('/', '_')}.${ext}`;
 
 const extFromFileName = (fileName: string): string => {
   const parts = fileName.split('.');
-  return parts.length > 1 ? (parts[parts.length - 1]?.toLowerCase() ?? 'jpg') : 'jpg';
+  return parts.length > 1 ? (parts.at(-1)?.toLowerCase() ?? 'jpg') : 'jpg';
 };
 
 const resolveLocalUri = async (item: PhotoItem): Promise<string | null> => {

@@ -34,7 +34,7 @@ const HOUR_MS = 60 * 60 * 1000;
 const CACHE_TTL_MS = 24 * HOUR_MS;
 const PAGE_SIZE = 50;
 const DELTA_FULL_LISTING_SINCE = new Date(0).toISOString();
-const REMOVED_FROM_DRIVE_STATUSES: AssetSyncStatus[] = ['deleted', 'cloud_deleted'];
+const REMOVED_FROM_DRIVE_STATUSES = new Set<AssetSyncStatus>(['deleted', 'cloud_deleted']);
 const MIN_MONTH_NUMBER = 1;
 const MAX_MONTH_NUMBER = 12;
 const MS_PER_SECOND = 1000;
@@ -621,7 +621,7 @@ class PhotoCloudBrowserService {
         logger.info(
           `[CloudBrowser] deleteAssetSyncPreservingCloudVisibility — assetId=${deletedAssetSyncEntry.assetId}, remoteFileId=${deletedAssetSyncEntry.remoteFileId}, hasExistingCloudRow=${!!existingCloudAsset}`,
         );
-        const isRemovedFromDrive = REMOVED_FROM_DRIVE_STATUSES.includes(deletedAssetSyncEntry.status);
+        const isRemovedFromDrive = REMOVED_FROM_DRIVE_STATUSES.has(deletedAssetSyncEntry.status);
         if (!existingCloudAsset && !isRemovedFromDrive) {
           await this.localDB.upsertCloudAsset(this.buildCloudAssetEntry(deletedAssetSyncEntry, deviceId));
           logger.info(
@@ -798,56 +798,18 @@ class PhotoCloudBrowserService {
     );
     const monthsToFullSync = selectMonthsToFullSync(months, knownByKey, force ?? false, new Date());
 
-    if (months.length === 0) {
-      logger.info('[CloudBrowser] Discovery found no months in cloud');
-    } else {
-      logger.info(
-        `[CloudBrowser] Discovered ${months.length} months across ${devices.length} device(s)` +
-          `${force ? ' — TTL bypassed (force refresh)' : ''} — full-syncing ${monthsToFullSync.length}, ` +
-          `${months.length - monthsToFullSync.length} left to the delta`,
-      );
-      const CONCURRENCY = 3;
-      let cursor = 0;
-      let isDatabaseClosed = false;
-      const staleMonths: string[] = [];
-      const worker = async (): Promise<void> => {
-        while (cursor < monthsToFullSync.length) {
-          if (isCancelled?.()) {
-            return;
-          }
-          const target = monthsToFullSync[cursor++];
-          try {
-            await this.fetchMonthFromFolder({
-              deviceId: target.deviceId,
-              monthFolderUuid: target.monthFolderUuid,
-              year: target.year,
-              month: target.month,
-              onMonthFetched,
-              force,
-              currentDeviceId,
-              cycleStartedAt,
-            });
-          } catch (error) {
-            if (error instanceof PhotosDatabaseClosedError) {
-              isDatabaseClosed = true;
-              cursor = monthsToFullSync.length;
-              return;
-            }
-            staleMonths.push(formatMonthLabel(target));
-            logger.error(`[CloudBrowser] ${formatMonthLabel(target)} — could not be refreshed`, { error });
-          }
-        }
-      };
-      await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
-
-      if (isDatabaseClosed) {
-        logger.info('[CloudBrowser] Full sync stopped: database closed');
-        return;
-      }
-
-      if (staleMonths.length > 0) {
-        logger.warn(`[CloudBrowser] ${staleMonths.length} month(s) left stale this cycle: ${staleMonths.join(', ')}`);
-      }
+    const isDatabaseOpen = await this.fullSyncMonths({
+      monthsCount: months.length,
+      devicesCount: devices.length,
+      monthsToFullSync,
+      onMonthFetched,
+      isCancelled,
+      force,
+      currentDeviceId,
+      cycleStartedAt,
+    });
+    if (!isDatabaseOpen) {
+      return;
     }
 
     if (isCancelled?.()) {
@@ -860,6 +822,84 @@ class PhotoCloudBrowserService {
     }
 
     await this.reconcileDeletedMonths({ devices, discoveredMonths: months, currentDeviceId, cycleStartedAt });
+  }
+
+  /**
+   * Fully syncs the given months with a small pool of workers and logs the months left stale.
+   * Returns false when the database was closed during the sync, true otherwise.
+   */
+  private async fullSyncMonths(params: {
+    monthsCount: number;
+    devicesCount: number;
+    monthsToFullSync: { deviceId: string; monthFolderUuid: string; year: number; month: number }[];
+    onMonthFetched?: () => void;
+    isCancelled?: () => boolean;
+    force?: boolean;
+    currentDeviceId: string | undefined;
+    cycleStartedAt: number;
+  }): Promise<boolean> {
+    const {
+      monthsCount,
+      devicesCount,
+      monthsToFullSync,
+      onMonthFetched,
+      isCancelled,
+      force,
+      currentDeviceId,
+      cycleStartedAt,
+    } = params;
+    if (monthsCount === 0) {
+      logger.info('[CloudBrowser] Discovery found no months in cloud');
+      return true;
+    }
+    logger.info(
+      `[CloudBrowser] Discovered ${monthsCount} months across ${devicesCount} device(s)` +
+        `${force ? ' — TTL bypassed (force refresh)' : ''} — full-syncing ${monthsToFullSync.length}, ` +
+        `${monthsCount - monthsToFullSync.length} left to the delta`,
+    );
+    const CONCURRENCY = 3;
+    let cursor = 0;
+    let isDatabaseClosed = false;
+    const staleMonths: string[] = [];
+    const worker = async (): Promise<void> => {
+      while (cursor < monthsToFullSync.length) {
+        if (isCancelled?.()) {
+          return;
+        }
+        const target = monthsToFullSync[cursor++];
+        try {
+          await this.fetchMonthFromFolder({
+            deviceId: target.deviceId,
+            monthFolderUuid: target.monthFolderUuid,
+            year: target.year,
+            month: target.month,
+            onMonthFetched,
+            force,
+            currentDeviceId,
+            cycleStartedAt,
+          });
+        } catch (error) {
+          if (error instanceof PhotosDatabaseClosedError) {
+            isDatabaseClosed = true;
+            cursor = monthsToFullSync.length;
+            return;
+          }
+          staleMonths.push(formatMonthLabel(target));
+          logger.error(`[CloudBrowser] ${formatMonthLabel(target)} — could not be refreshed`, { error });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+
+    if (isDatabaseClosed) {
+      logger.info('[CloudBrowser] Full sync stopped: database closed');
+      return false;
+    }
+
+    if (staleMonths.length > 0) {
+      logger.warn(`[CloudBrowser] ${staleMonths.length} month(s) left stale this cycle: ${staleMonths.join(', ')}`);
+    }
+    return true;
   }
 
   /**

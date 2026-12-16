@@ -72,7 +72,7 @@ const AppScreenTitle = ({
         </AppText>
       </View>
 
-      {rightSlot ? rightSlot : showBackButton && !compactBackButton && <View className="flex-1" />}
+      {rightSlot ?? (showBackButton && !compactBackButton && <View className="flex-1" />)}
     </View>
   );
 };
