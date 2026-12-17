@@ -12,11 +12,7 @@ const makeStore = (preloaded?: Parameters<typeof configureStore>[0]['preloadedSt
 jest.mock('src/services/PaymentService', () => ({
   __esModule: true,
   default: {
-    getPrices: jest.fn().mockResolvedValue([]),
     getUserSubscription: jest.fn().mockResolvedValue({ type: 'free' }),
-    getInvoices: jest.fn().mockResolvedValue([]),
-    getDefaultPaymentMethod: jest.fn().mockResolvedValue(null),
-    billingEnabled: jest.fn().mockResolvedValue(false),
     getFileLimits: jest.fn(),
     getMailAccess: jest.fn(),
   },
@@ -25,12 +21,6 @@ jest.mock('src/services/PaymentService', () => ({
 jest.mock('src/services/AuthService', () => ({
   default: { getAuthCredentials: jest.fn().mockResolvedValue({ credentials: null }) },
 }));
-
-jest.mock('src/services/NotificationsService', () => ({
-  default: { show: jest.fn() },
-}));
-
-jest.mock('assets/lang/strings', () => ({ errors: { loadPrices: '', cancelSubscription: '' } }));
 
 const mockPaymentService = paymentService as jest.Mocked<typeof paymentService>;
 
@@ -156,13 +146,7 @@ describe('payments selectors — hasPhotosAccess', () => {
   test('when photosAccess is true, then returns true', () => {
     const store = makeStore({
       payments: {
-        isLoading: false,
-        showBilling: false,
-        prices: [],
         subscription: { type: 'free' },
-        sessionId: '',
-        invoices: [],
-        defaultPaymentMethod: null,
         photosAccess: true,
       },
     });
@@ -172,13 +156,7 @@ describe('payments selectors — hasPhotosAccess', () => {
   test('when photosAccess is false, then returns false', () => {
     const store = makeStore({
       payments: {
-        isLoading: false,
-        showBilling: false,
-        prices: [],
         subscription: { type: 'free' },
-        sessionId: '',
-        invoices: [],
-        defaultPaymentMethod: null,
         photosAccess: false,
       },
     });
