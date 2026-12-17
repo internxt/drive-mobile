@@ -1,9 +1,8 @@
 import * as RNFS from '@dr.pogodin/react-native-fs';
-import { getInfoAsync, StorageAccessFramework } from 'expo-file-system/legacy';
 import { Alert } from 'react-native';
 import strings from '../../../../assets/lang/strings';
+import { listChildren } from '../../../../modules/saf-tree';
 import { FolderTree, FolderTreeNode } from '../../../types/drive/folderUpload';
-import { getNameFromSafUri, hasSafVolumePrefix } from './utils/safUri';
 
 const MAX_FILES = 3000;
 
@@ -58,51 +57,54 @@ const traverseFileUri = async ({ dirPath, rootPath, result, fileCount }: Travers
 };
 
 /**
- * Traverses SAF child URIs recursively.
+ * Traverses a SAF folder recursively with one provider query per folder.
  *
- * Each child gets exactly one readDirectoryAsync call:
- * - Resolves → directory; the returned list is reused directly for recursion.
- * - Throws   → file.
- *
- * Checks signal.aborted before each item so cancellation takes effect within one loop tick.
+ * Checks signal.aborted before each query and each item so cancellation takes effect within one loop tick.
  */
 const traverseSafChildren = async (
-  childUris: string[],
+  treeUri: string,
+  folderUri: string,
   currentRelativePath: string,
   result: FolderTree,
   fileCount: number,
   signal?: AbortSignal,
 ): Promise<number> => {
-  for (const childUri of childUris) {
-    if (signal?.aborted) throw new DOMException('Folder scan cancelled', 'AbortError');
+  if (signal?.aborted) {
+    throw new DOMException('Folder scan cancelled', 'AbortError');
+  }
 
-    const info = await getInfoAsync(childUri).catch(() => ({ exists: false as const }));
-    const infoName = (info as { name?: string }).name;
-    const useInfoName = infoName != null && !hasSafVolumePrefix(infoName);
-    const name = useInfoName ? infoName : getNameFromSafUri(childUri);
+  const children = await listChildren(treeUri, folderUri);
 
-    const relativePath = currentRelativePath ? `${currentRelativePath}/${name}` : name;
+  for (const child of children) {
+    if (signal?.aborted) {
+      throw new DOMException('Folder scan cancelled', 'AbortError');
+    }
+
+    const relativePath = currentRelativePath ? `${currentRelativePath}/${child.name}` : child.name;
     const parentPath = currentRelativePath;
 
-    let grandchildUris: string[];
-    try {
-      grandchildUris = await StorageAccessFramework.readDirectoryAsync(childUri);
-    } catch {
-      const size = (info as { size?: number }).size ?? 0;
-      fileCount++;
-      if (fileCount > MAX_FILES) {
-        Alert.alert(
-          strings.errors.folderTooLarge.title,
-          strings.formatString(strings.errors.folderTooLarge.message, MAX_FILES.toLocaleString()),
-        );
-        throw new FolderTooLargeError();
-      }
-      result.files.push({ relativePath, parentPath, name, isDirectory: false, size, uri: childUri });
+    if (child.isDirectory) {
+      result.dirs.push({ relativePath, parentPath, name: child.name, isDirectory: true, size: 0, uri: child.uri });
+      fileCount = await traverseSafChildren(treeUri, child.uri, relativePath, result, fileCount, signal);
       continue;
     }
 
-    result.dirs.push({ relativePath, parentPath, name, isDirectory: true, size: 0, uri: childUri });
-    fileCount = await traverseSafChildren(grandchildUris, relativePath, result, fileCount, signal);
+    fileCount++;
+    if (fileCount > MAX_FILES) {
+      Alert.alert(
+        strings.errors.folderTooLarge.title,
+        strings.formatString(strings.errors.folderTooLarge.message, MAX_FILES.toLocaleString()),
+      );
+      throw new FolderTooLargeError();
+    }
+    result.files.push({
+      relativePath,
+      parentPath,
+      name: child.name,
+      isDirectory: false,
+      size: child.size ?? 0,
+      uri: child.uri,
+    });
   }
 
   return fileCount;
@@ -127,8 +129,7 @@ const traverseFolder = async (uri: string, signal?: AbortSignal): Promise<Folder
 
   if (uri.startsWith('content://')) {
     const result: FolderTree = { dirs: [], files: [] };
-    const rootChildUris = await StorageAccessFramework.readDirectoryAsync(uri);
-    await traverseSafChildren(rootChildUris, '', result, 0, signal);
+    await traverseSafChildren(uri, uri, '', result, 0, signal);
     return result;
   }
 
