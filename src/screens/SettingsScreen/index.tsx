@@ -40,7 +40,6 @@ import { fs } from '@internxt-mobile/services/FileSystemService';
 import { notifications } from '@internxt-mobile/services/NotificationsService';
 
 import { useTheme } from '@internxt-mobile/contexts/Theme';
-import { paymentsSelectors } from 'src/store/slices/payments';
 
 function SettingsScreen({ navigation }: SettingsScreenProps<'SettingsHome'>): JSX.Element {
   const [gettingLogs, setGettingLogs] = useState(false);
@@ -57,7 +56,6 @@ function SettingsScreen({ navigation }: SettingsScreenProps<'SettingsHome'>): JS
   const photosEnabled = useAppSelector((state) => state.photos.enabled);
   const hasPhotosAccess = useAppSelector(hasPhotosFeatureAccess);
   const networkCondition = useAppSelector((state) => state.photos.networkCondition);
-  const showBilling = useAppSelector(paymentsSelectors.shouldShowBilling);
   const usagePercent = useAppSelector(storageSelectors.usagePercent);
   const profileAvatar = useProfileAvatar();
   const userFullName = useAppSelector(authSelectors.userFullName);
@@ -72,10 +70,6 @@ function SettingsScreen({ navigation }: SettingsScreenProps<'SettingsHome'>): JS
   };
 
   const handlePhotosBackupToggle = () => {
-    if (!hasPhotosAccess) {
-      navigation.navigate('Plan');
-      return;
-    }
     if (photosEnabled) {
       dispatch(disableBackupThunk());
     } else {
@@ -189,9 +183,7 @@ function SettingsScreen({ navigation }: SettingsScreenProps<'SettingsHome'>): JS
                           {userFullName}
                         </AppText>
                         <AppText numberOfLines={1} style={{ color: getColor('text-gray-40') }}>
-                          {showBilling
-                            ? strings.screens.SettingsScreen.account.advice
-                            : strings.screens.SettingsScreen.account.adviceNoBilling}
+                          {strings.screens.SettingsScreen.account.adviceNoBilling}
                         </AppText>
                       </View>
 
@@ -374,6 +366,8 @@ function SettingsScreen({ navigation }: SettingsScreenProps<'SettingsHome'>): JS
                           ios_backgroundColor={getColor('text-gray-20')}
                           value={photosEnabled || isBackupSheetOpen}
                           onValueChange={handlePhotosBackupToggle}
+                          disabled={!hasPhotosAccess && !photosEnabled}
+                          accessibilityLabel={strings.screens.SettingsScreen.photos.backupTitle}
                         />
                       </View>
                     ),
