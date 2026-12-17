@@ -22,7 +22,10 @@ import {
   getMaxDepth,
   uploadFolderContents,
 } from '../../../../services/drive/folder/folderOrchestration.service';
-import { FolderTooLargeError, folderTraversalService } from '../../../../services/drive/folder/folderTraversal.service';
+import {
+  folderTraversalService,
+  throwIfScanCancelled,
+} from '../../../../services/drive/folder/folderTraversal.service';
 import { folderUploadService } from '../../../../services/drive/folder/folderUpload.service';
 import { folderUploadCancellationService } from '../../../../services/drive/folder/folderUploadCancellation.service';
 import { getUniqueFolderName } from '../../../../services/drive/folder/utils/getUniqueFolderName';
@@ -36,6 +39,8 @@ import { uiActions } from '../../../../store/slices/ui';
 import { INFINITE_PLAN, NotificationType, ProgressCallback } from '../../../../types';
 import { FolderTreeNode } from '../../../../types/drive/folderUpload';
 import { NameCollisionAction } from '../../NameCollisionModal';
+
+const MIN_PROGRESS_DISPATCH_INTERVAL = 300;
 
 // eslint-disable-next-line @typescript-eslint/no-empty-function
 const noopProgress: ProgressCallback = () => {};
@@ -278,12 +283,22 @@ export const useFolderUpload = ({ uploadAndCreateFileEntry }: { uploadAndCreateF
       folderUploadCancellationService.register(uploadId, abortController);
 
       // 2. Traverse
-      const tree = await folderTraversalService.traverseFolder(picked.uri, abortController.signal);
+      let lastScanDispatchDate = 0;
+      const tree = await folderTraversalService.traverseFolder(picked.uri, abortController.signal, (fileCount) => {
+        const now = Date.now();
+        const hasIntervalElapsed = now - lastScanDispatchDate >= MIN_PROGRESS_DISPATCH_INTERVAL;
+        if (hasIntervalElapsed && !abortController.signal.aborted) {
+          lastScanDispatchDate = now;
+          dispatch(driveActions.updateFolderUpload({ uploadId, totalFiles: fileCount }));
+        }
+      });
+      dispatch(driveActions.updateFolderUpload({ uploadId, totalFiles: tree.files.length }));
+      throwIfScanCancelled(abortController.signal);
       logger.info(`[useFolderUpload][${uploadId}] Tree: ${tree.files.length} files, ${tree.dirs.length} dirs`);
 
       // 3. Device space check
       if (tree.files.length > 0) {
-        const maxFileSize = Math.max(...tree.files.map((f) => f.size));
+        const maxFileSize = tree.files.reduce((largestSize, file) => Math.max(largestSize, file.size), 0);
         const hasDeviceSpace = await fileSystemService.checkAvailableStorage(maxFileSize).catch(() => true);
         if (!hasDeviceSpace) {
           dispatch(uiActions.setShowNotEnoughDeviceSpaceModal(true));
@@ -335,7 +350,6 @@ export const useFolderUpload = ({ uploadAndCreateFileEntry }: { uploadAndCreateF
 
       // 7. Run orchestration — throttle progress dispatches to max 1 per 300ms
       let lastDispatchDate = 0;
-      const MIN_PROGRESS_DISPATCH_INTERVAL = 300;
       const result = await uploadFolderContents({
         tree,
         rootParentUuid: rootFolderUuid,
@@ -390,15 +404,13 @@ export const useFolderUpload = ({ uploadAndCreateFileEntry }: { uploadAndCreateF
         return;
       }
       const error = err as Error;
-      if (!(err instanceof FolderTooLargeError)) {
-        errorService.reportError(error);
-        analytics.track(DriveAnalyticsEvent.FolderUploadError, {
-          errorType: error.name,
-          errorMessage: error.message,
-        });
-        const castedError = errorService.castError(error, 'upload');
-        notificationsService.show({ type: NotificationType.Error, text1: castedError.message });
-      }
+      errorService.reportError(error);
+      analytics.track(DriveAnalyticsEvent.FolderUploadError, {
+        errorType: error.name,
+        errorMessage: error.message,
+      });
+      const castedError = errorService.castError(error, 'upload');
+      notificationsService.show({ type: NotificationType.Error, text1: castedError.message });
     } finally {
       folderUploadCancellationService.clear(uploadId);
       dispatch(driveActions.removeFolderUpload(uploadId));

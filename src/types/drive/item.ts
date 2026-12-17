@@ -69,6 +69,8 @@ export interface DriveListItem {
   id: string;
   status: DriveItemStatus;
   progress?: number;
+  /** Files found so far while a folder upload is still being scanned */
+  scannedFileCount?: number;
   /** Present only for the folder-upload progress item */
   folderUploadProgress?: {
     uploadedFiles: number;
