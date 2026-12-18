@@ -105,6 +105,7 @@ export const buildFolderUploadListItem = (state: FolderUploadState): DriveListIt
   id: `${FOLDER_UPLOAD_ID_PREFIX}${state.uploadId}`,
   status: DriveItemStatus.Uploading,
   progress: state.totalFiles > 0 ? state.uploadedFiles / state.totalFiles : 0,
+  scannedFileCount: state.status === 'scanning' ? state.totalFiles : undefined,
   folderUploadProgress:
     state.status === 'scanning'
       ? undefined

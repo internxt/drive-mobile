@@ -48,6 +48,7 @@ const DriveListRowComponent = ({
         status={item.status}
         progress={item.progress}
         folderUploadProgress={item.folderUploadProgress}
+        scannedFileCount={item.scannedFileCount}
         viewMode={viewMode}
         onActionsPress={() => onActionsPress(item)}
         onPress={onPress ? () => onPress(item) : undefined}

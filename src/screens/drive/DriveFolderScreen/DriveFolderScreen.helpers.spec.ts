@@ -1,7 +1,9 @@
 import type { DriveFoldersTreeNode } from '../../../contexts/Drive/Drive.context';
 import { DriveItemStatus, DriveListItem } from '../../../types/drive/item';
+import type { FolderUploadState } from '../../../types/drive/folderUpload';
 import { SortDirection, SortType } from '../../../types/drive/ui';
 import {
+  buildFolderUploadListItem,
   canLoadNextPage,
   getFolderPreviewFiles,
   getIdleFiles,
@@ -122,5 +124,32 @@ describe('Building the preview files of a folder', () => {
     const item = { id: 'file-a', status: DriveItemStatus.Idle, data: { uuid: 'file-a', name: 'Holiday.PDF' } };
 
     expect(matchesSearchValue(item as DriveListItem, '')).toBe(true);
+  });
+});
+
+describe('Building the list item of a folder upload', () => {
+  const aFolderUpload = (overrides: Partial<FolderUploadState> = {}): FolderUploadState => ({
+    uploadId: 'upload-1',
+    folderName: 'Holidays',
+    totalFiles: 1200,
+    uploadedFiles: 0,
+    failedFiles: 0,
+    status: 'scanning',
+    startedAt: 1_700_000_000_000,
+    ...overrides,
+  });
+
+  test('when the folder is still being scanned, then the item exposes how many files were found', () => {
+    const item = buildFolderUploadListItem(aFolderUpload({ status: 'scanning', totalFiles: 1200 }));
+
+    expect(item.scannedFileCount).toBe(1200);
+    expect(item.folderUploadProgress).toBeUndefined();
+  });
+
+  test('when the folder is being uploaded, then the item does not expose a scanned count', () => {
+    const item = buildFolderUploadListItem(aFolderUpload({ status: 'uploading', uploadedFiles: 10 }));
+
+    expect(item.scannedFileCount).toBeUndefined();
+    expect(item.folderUploadProgress).toEqual({ uploadedFiles: 10, totalFiles: 1200, failedFiles: 0 });
   });
 });
