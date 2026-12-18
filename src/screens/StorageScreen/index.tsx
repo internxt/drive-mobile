@@ -2,19 +2,15 @@ import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import GestureRecognizer from 'react-native-swipe-gestures';
 
-import AppButton from 'src/components/AppButton';
 import SettingsGroup from 'src/components/SettingsGroup';
 import storageService from 'src/services/StorageService';
-import { paymentsSelectors } from 'src/store/slices/payments';
 import { storageSelectors } from 'src/store/slices/storage';
 import strings from '../../../assets/lang/strings';
 import AppProgressBar from '../../components/AppProgressBar';
 import AppScreen from '../../components/AppScreen';
 import AppScreenTitle from '../../components/AppScreenTitle';
 import AppText from '../../components/AppText';
-import { openUrl } from '../../helpers/utils';
 import useGetColor from '../../hooks/useColor';
-import { PRICING_URL } from '../../services/drive/constants';
 import { useAppSelector } from '../../store/hooks';
 import { INFINITE_PLAN } from '../../types';
 import { SettingsScreenProps } from '../../types/navigation';
@@ -22,9 +18,6 @@ import { SettingsScreenProps } from '../../types/navigation';
 function StorageScreen({ navigation }: SettingsScreenProps<'Storage'>): JSX.Element {
   const [currentStatusStep, setCurrentStatusStep] = useState(0);
   const { limit } = useAppSelector((state) => state.storage);
-
-  const hasPaidPlan = useAppSelector(paymentsSelectors.hasPaidPlan);
-  const showBilling = useAppSelector(paymentsSelectors.shouldShowBilling);
   const usage = useAppSelector(storageSelectors.usage);
   const availableStorage = useAppSelector(storageSelectors.availableStorage);
   const usagePercent = useAppSelector(storageSelectors.usagePercent);
@@ -43,10 +36,6 @@ function StorageScreen({ navigation }: SettingsScreenProps<'Storage'>): JSX.Elem
   };
 
   const onBackButtonPressed = () => navigation.goBack();
-
-  const onUpgradePressed = () => {
-    openUrl(PRICING_URL);
-  };
 
   const statusSteps = [
     () => (
@@ -133,23 +122,6 @@ function StorageScreen({ navigation }: SettingsScreenProps<'Storage'>): JSX.Elem
                         <AppProgressBar height={12} totalValue={limit} currentValue={usage} />
                       </View>
                     </View>
-
-                    {showBilling &&
-                      (hasPaidPlan ? (
-                        <AppButton
-                          className="mt-3"
-                          type="accept-2"
-                          onPress={onUpgradePressed}
-                          title={strings.buttons.changePlan}
-                        />
-                      ) : (
-                        <AppButton
-                          className="mt-3"
-                          type="accept"
-                          onPress={onUpgradePressed}
-                          title={strings.buttons.upgrade}
-                        />
-                      ))}
                   </View>
                 ),
               },
