@@ -185,6 +185,24 @@ describe('folderTraversalService.traverseFolder', () => {
       });
       expect(mockReadDir).not.toHaveBeenCalled();
     });
+
+    test('when the scan is cancelled while a device folder is being read, then the scan stops without reporting its files', async () => {
+      const controller = new AbortController();
+      const onFilesFound = jest.fn();
+      let resolveReadDir: (entries: unknown[]) => void = () => undefined;
+      mockReadDir.mockReturnValue(
+        new Promise((resolve) => {
+          resolveReadDir = resolve;
+        }),
+      );
+
+      const scan = folderTraversalService.traverseFolder('file:///some/root', controller.signal, onFilesFound);
+      controller.abort();
+      resolveReadDir([mockFile('a.txt', '/some/root/a.txt')]);
+
+      await expect(scan).rejects.toMatchObject({ name: 'AbortError' });
+      expect(onFilesFound).not.toHaveBeenCalled();
+    });
   });
 
   describe('when the URI uses the content:// scheme', () => {
