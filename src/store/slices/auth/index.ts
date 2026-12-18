@@ -369,8 +369,12 @@ export const enableTwoFactorThunk = createAsyncThunk<
   { backupKey: string; code: string },
   { state: RootState }
 >('auth/enableTwoFactor', async ({ backupKey, code }, { getState }) => {
-  const { user } = getState().auth;
-  await authService.enable2FA(backupKey, code);
+  const { user, sessionPassword } = getState().auth;
+  if (!sessionPassword) {
+    throw new Error('No session password found');
+  }
+  const { encryptedSalt } = await authService.getSecurityDetails(user?.email as string);
+  await authService.enable2FA(encryptedSalt, sessionPassword, backupKey, code);
 
   const securityDetails = await authService.getSecurityDetails(user?.email as string);
 
