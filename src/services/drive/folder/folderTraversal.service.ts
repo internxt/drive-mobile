@@ -28,6 +28,7 @@ const traverseFileUri = async ({
   throwIfScanCancelled(signal);
 
   const items = await RNFS.readDir(dirPath);
+  throwIfScanCancelled(signal);
 
   for (const item of items) {
     const isDirectory = item.isDirectory();

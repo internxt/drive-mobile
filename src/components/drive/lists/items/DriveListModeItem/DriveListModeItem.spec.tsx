@@ -1,6 +1,7 @@
 import { render } from '@testing-library/react-native';
 import { ReactNode } from 'react';
 import { useSharedValue } from 'react-native-reanimated';
+import strings from '../../../../../../assets/lang/strings';
 import { useDownloadedThumbnail } from '@internxt-mobile/hooks/drive';
 import { DownloadedThumbnail } from '@internxt-mobile/types/drive/file';
 import { DriveItemData } from '@internxt-mobile/types/drive/item';
@@ -65,5 +66,40 @@ describe('DriveListModeItem', () => {
 
     expect(queryByTestId('drive-list-item-generic-icon')).not.toBeNull();
     expect(queryByTestId('drive-list-item-thumbnail')).toBeNull();
+  });
+
+  test('when a folder is being scanned and the file count is known, then the row shows the formatted count', () => {
+    useDownloadedThumbnailMock.mockReturnValue(null);
+    const scannedFileCount = 1234;
+    const props: DriveItemProps = {
+      ...arrange(),
+      status: DriveItemStatus.Uploading,
+      data: { name: 'docs', isFolder: true } as DriveItemData,
+      scannedFileCount,
+    };
+
+    const { getByText } = render(<DriveListModeItem {...props} />, { wrapper: SelectionModeProvider });
+
+    expect(
+      getByText(
+        strings.formatString(
+          strings.screens.drive.scanningFolderWithCount,
+          scannedFileCount.toLocaleString(),
+        ) as string,
+      ),
+    ).toBeTruthy();
+  });
+
+  test('when a folder is being scanned and no file count is known, then the row shows the plain scanning text', () => {
+    useDownloadedThumbnailMock.mockReturnValue(null);
+    const props: DriveItemProps = {
+      ...arrange(),
+      status: DriveItemStatus.Uploading,
+      data: { name: 'docs', isFolder: true } as DriveItemData,
+    };
+
+    const { getByText } = render(<DriveListModeItem {...props} />, { wrapper: SelectionModeProvider });
+
+    expect(getByText(strings.screens.drive.scanningFolder)).toBeTruthy();
   });
 });
