@@ -273,10 +273,8 @@ export class NetworkFacade {
   }
 
   private createEncryptedPartPaths(parts: number): string[] {
-    return Array.from(
-      { length: parts },
-      (_, index) => `${RNFS.TemporaryDirectoryPath}/encrypted_${Date.now()}_${index}`,
-    );
+    const uploadId = uuid.v4();
+    return Array.from({ length: parts }, (_, index) => `${RNFS.TemporaryDirectoryPath}/encrypted_${uploadId}_${index}`);
   }
 
   private createEncryptFunction(filePath: string, encryptedPaths: string[], partSize: number): EncryptFileFunction {

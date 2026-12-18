@@ -25,6 +25,7 @@ import {
 import { FolderTooLargeError, folderTraversalService } from '../../../../services/drive/folder/folderTraversal.service';
 import { folderUploadService } from '../../../../services/drive/folder/folderUpload.service';
 import { folderUploadCancellationService } from '../../../../services/drive/folder/folderUploadCancellation.service';
+import { buildFolderUploadTempFileName } from '../../../../services/drive/folder/utils/buildFolderUploadTempFileName';
 import { getUniqueFolderName } from '../../../../services/drive/folder/utils/getUniqueFolderName';
 import { driveTrashService } from '../../../../services/drive/trash/driveTrash.service';
 import fileSystemService from '../../../../services/FileSystemService';
@@ -78,7 +79,7 @@ const uploadFolderFileAndroid = async (
   onOversizedFileSkipped: (fileName: string) => void,
 ): Promise<void> => {
   const { extension, plainName } = getFileExtensionAndPlainName(fileNode.name);
-  const tempPath = fileSystemService.tmpFilePath(`${uploadId}_${fileNode.name}`);
+  const tempPath = fileSystemService.tmpFilePath(buildFolderUploadTempFileName(uploadId, extension));
   const tempUri = fileSystemService.pathToUri(tempPath);
   try {
     await StorageAccessFramework.copyAsync({ from: fileNode.uri, to: tempUri });
