@@ -1,10 +1,16 @@
 import { SdkManager } from '@internxt-mobile/services/common';
+import { WithoutDeprecatedItemFields } from '@internxt-mobile/types/drive/deprecatedFields';
 import { FetchTrashContentResponse } from '@internxt-mobile/types/drive/folder';
+import type { TrashedFolder } from '@internxt/sdk/dist/drive/storage/types';
 import { mapTrashFile, mapTrashFolder } from '../../../helpers/driveItemMappers';
 import { driveFileService } from '../file';
 import { driveFolderService } from '../folder';
 
-export type TrashItem = FetchTrashContentResponse['result'][number];
+export type TrashFileItem = FetchTrashContentResponse['result'][number];
+
+export type TrashFolderItem = WithoutDeprecatedItemFields<TrashedFolder>;
+
+export type TrashItem = TrashFileItem | TrashFolderItem;
 
 export type FetchDriveTrashItemsResponse = {
   hasMore: boolean;

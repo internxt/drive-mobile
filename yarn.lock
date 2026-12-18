@@ -1825,12 +1825,12 @@
   dependencies:
     buffer "^6.0.3"
 
-"@internxt/sdk@1.20.2":
-  version "1.20.2"
-  resolved "https://registry.yarnpkg.com/@internxt/sdk/-/sdk-1.20.2.tgz#243d7a387391a5073f4f257c031c91f019f12b7e"
-  integrity sha512-ba64BskBjRWYeWajs3EJIb2YgKQXIIP8coLIpGrxxgAPESr6j4FLDyREvRHaaobJfG7vTMmkRcypK9I7Flyyrw==
+"@internxt/sdk@1.30.0":
+  version "1.30.0"
+  resolved "https://registry.yarnpkg.com/@internxt/sdk/-/sdk-1.30.0.tgz#4a6afd9b543cb72c0dc1211325bed959bbae4202"
+  integrity sha512-9kwg3hifgYGz+C1zu9xM8mdTFbJZfPRJkFf+OCwfuwZ+pouopOlyFcPSvtHB2nHIJoupoo+x3r7Dg6RymOwM9w==
   dependencies:
-    axios "^1.16.0"
+    axios "^1.20.0"
 
 "@isaacs/nonrecursive-glob-match@^1.1.0":
   version "1.1.0"
@@ -3291,7 +3291,7 @@ await-lock@^2.2.2:
   resolved "https://registry.yarnpkg.com/await-lock/-/await-lock-2.2.2.tgz#a95a9b269bfd2f69d22b17a321686f551152bcef"
   integrity sha512-aDczADvlvTGajTDjcjpJMqRkOF6Qdz3YbPZm/PyW6tKPkx2hlYBzxMhEywM/tU72HrVZjgl5VCdRuMlA7pZ8Gw==
 
-axios@1.20.0, axios@^1.16.0, axios@^1.20.0:
+axios@1.20.0, axios@^1.20.0:
   version "1.20.0"
   resolved "https://registry.yarnpkg.com/axios/-/axios-1.20.0.tgz#515513445aa60e71d04b6521ca6210829ccb4786"
   integrity sha512-r8aOh8j9cGKpgQAqpzrUHnSIc6a59Y3Xf/cv8sy1DrHCkZHzQGEuoq1tARk6qSyDdtQGSDgpb9kFlruzPvrgwg==
