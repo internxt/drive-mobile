@@ -1,5 +1,11 @@
 import { FolderTree, FolderTreeNode } from '../../../types/drive/folderUpload';
-import { getMaxDepth, uploadFolderContents } from './folderOrchestration.service';
+import { MAX_SIZE_FOR_SINGLE_UPLOAD } from '../../../network/uploadLimits';
+import {
+  FOLDER_MULTIPART_UPLOAD_CONCURRENCY,
+  FOLDER_UPLOAD_CONCURRENCY,
+  getMaxDepth,
+  uploadFolderContents,
+} from './folderOrchestration.service';
 
 const mockCreateFolder = jest.fn();
 const mockCheckDuplicatedFolders = jest.fn();
@@ -470,8 +476,7 @@ describe('uploadFolderContents', () => {
 
       // Assert
       expect(result.cancelled).toBe(true);
-      // With pLimit(3), at most 3 uploads may start before abort is detected
-      expect(uploadFile.mock.calls.length).toBeLessThanOrEqual(3);
+      expect(uploadFile.mock.calls.length).toBeLessThanOrEqual(FOLDER_UPLOAD_CONCURRENCY);
     });
 
     test('when signal is pre-aborted and tree is empty, then returns all-zero counts with cancelled=true', async () => {
@@ -577,6 +582,93 @@ describe('uploadFolderContents', () => {
       expect(resultA.cancelled).toBe(true);
       expect(resultB.cancelled).toBe(false);
       expect(resultB.uploadedFiles).toBe(2);
+    });
+  });
+
+  describe('large files share fewer upload slots than small ones', () => {
+    const LARGE_FILE_SIZE = MAX_SIZE_FOR_SINGLE_UPLOAD + 1;
+    const LARGE_FILE_PREFIX = 'large';
+    const SMALL_FILE_PREFIX = 'small';
+    const LARGE_FILES_COUNT = FOLDER_UPLOAD_CONCURRENCY;
+    const SMALL_FILES_COUNT = FOLDER_UPLOAD_CONCURRENCY * 2;
+
+    const makeLargeFiles = (count: number) =>
+      Array.from({ length: count }, (_, index) => makeFile(`${LARGE_FILE_PREFIX}${index}.bin`, '', LARGE_FILE_SIZE));
+    const makeSmallFiles = (count: number) =>
+      Array.from({ length: count }, (_, index) => makeFile(`${SMALL_FILE_PREFIX}${index}.bin`, ''));
+    const isLargeFile = (file: FolderTreeNode) => file.name.startsWith(LARGE_FILE_PREFIX);
+    const waitForPendingWork = () => new Promise((resolve) => setImmediate(resolve));
+
+    test('when many large and small files upload, then large ones never exceed their limit and the total never exceeds the general limit', async () => {
+      // Arrange
+      let runningTotal = 0;
+      let runningLarge = 0;
+      let maxRunningTotal = 0;
+      let maxRunningLarge = 0;
+      uploadFile.mockImplementation(async (file: FolderTreeNode) => {
+        runningTotal++;
+        maxRunningTotal = Math.max(maxRunningTotal, runningTotal);
+        if (isLargeFile(file)) {
+          runningLarge++;
+          maxRunningLarge = Math.max(maxRunningLarge, runningLarge);
+        }
+        await waitForPendingWork();
+        runningTotal--;
+        if (isLargeFile(file)) {
+          runningLarge--;
+        }
+      });
+      const files = [...makeLargeFiles(LARGE_FILES_COUNT), ...makeSmallFiles(SMALL_FILES_COUNT)];
+
+      // Act
+      const result = await uploadFolderContents({
+        tree: makeTree([], files),
+        rootParentUuid: ROOT,
+        signal: makeSignal(),
+        onProgress,
+        uploadFile,
+      });
+
+      // Assert
+      expect(result.uploadedFiles).toBe(files.length);
+      expect(maxRunningLarge).toBe(FOLDER_MULTIPART_UPLOAD_CONCURRENCY);
+      expect(maxRunningTotal).toBe(FOLDER_UPLOAD_CONCURRENCY);
+    });
+
+    test('when the large slots are full and more large files wait, then small files still upload', async () => {
+      // Arrange
+      const releaseLargeUploads: Array<() => void> = [];
+      const startedLargeFiles: FolderTreeNode[] = [];
+      const finishedSmallFiles: FolderTreeNode[] = [];
+      uploadFile.mockImplementation(async (file: FolderTreeNode) => {
+        if (!isLargeFile(file)) {
+          finishedSmallFiles.push(file);
+          return;
+        }
+        startedLargeFiles.push(file);
+        await new Promise<void>((resolve) => releaseLargeUploads.push(resolve));
+      });
+      const largeFiles = makeLargeFiles(LARGE_FILES_COUNT);
+      const smallFiles = makeSmallFiles(SMALL_FILES_COUNT);
+
+      // Act
+      const pendingUpload = uploadFolderContents({
+        tree: makeTree([], [...largeFiles, ...smallFiles]),
+        rootParentUuid: ROOT,
+        signal: makeSignal(),
+        onProgress,
+        uploadFile,
+      });
+      await waitForPendingWork();
+
+      // Assert
+      expect(startedLargeFiles).toHaveLength(FOLDER_MULTIPART_UPLOAD_CONCURRENCY);
+      expect(finishedSmallFiles).toHaveLength(smallFiles.length);
+
+      uploadFile.mockResolvedValue(undefined);
+      releaseLargeUploads.forEach((release) => release());
+      const result = await pendingUpload;
+      expect(result.uploadedFiles).toBe(largeFiles.length + smallFiles.length);
     });
   });
 });

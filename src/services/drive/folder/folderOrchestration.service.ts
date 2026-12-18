@@ -3,13 +3,15 @@ import { EmptyFileNotAllowedError } from '@internxt-mobile/services/drive/file/u
 import { FileSizeExceededError } from '@internxt-mobile/services/drive/file/utils/fileSizeErrors';
 import pLimit from 'p-limit';
 import { AbortError } from '../../../network/errors';
+import { MAX_SIZE_FOR_SINGLE_UPLOAD } from '../../../network/uploadLimits';
 import { FolderTree, FolderTreeNode, FolderUploadResult, UploadFileCallback } from '../../../types/drive/folderUpload';
 import { getErrorStatus, isServerError } from '../../common/httpErrorStatus';
 import { HTTP_CONFLICT, HTTP_NOT_FOUND } from '../../common/httpStatusCodes';
 import { retryWithBackoff } from '../../common/retryWithBackoff';
 import { driveFolderService } from './driveFolder.service';
 
-const FOLDER_UPLOAD_CONCURRENCY = 3;
+export const FOLDER_UPLOAD_CONCURRENCY = 6;
+export const FOLDER_MULTIPART_UPLOAD_CONCURRENCY = 3;
 const TAG = '[FolderOrchestration]';
 
 const FOLDER_CREATE_RETRY_DELAYS_MS = [500, 1000, 2000];
@@ -70,7 +72,8 @@ export const getMaxDepth = (dirs: FolderTreeNode[]): number => {
  * Orchestrates concurrent folder creation and parallel file uploads.
  * Expects `tree` in depth-first pre-order.
  * - Each folder's `Promise<uuid>` chains only to its parent.
- * - Files upload with max concurrency of 3, each awaiting only its parent's Promise.
+ * - Files upload with max concurrency of {@link FOLDER_UPLOAD_CONCURRENCY}, each awaiting only its parent's Promise.
+ * - Files above the single-upload size (multipart) also share a smaller limit of {@link FOLDER_MULTIPART_UPLOAD_CONCURRENCY}.
  * - Individual failures don't abort the rest.
  * - `signal` is checked at each checkpoint for responsive cancellation.
  *
@@ -134,10 +137,11 @@ export const uploadFolderContents = async ({
   let skippedFiles = 0;
   let wasCancelled = false;
   const uploadLimit = pLimit(FOLDER_UPLOAD_CONCURRENCY);
+  const multipartUploadLimit = pLimit(FOLDER_MULTIPART_UPLOAD_CONCURRENCY);
 
   await Promise.allSettled(
-    tree.files.map((file) =>
-      uploadLimit(async () => {
+    tree.files.map((file) => {
+      const uploadTask = async () => {
         if (signal.aborted) {
           wasCancelled = true;
           return;
@@ -178,8 +182,13 @@ export const uploadFolderContents = async ({
         }
 
         onProgress(uploadedFiles, failedFiles);
-      }),
-    ),
+      };
+
+      if (file.size > MAX_SIZE_FOR_SINGLE_UPLOAD) {
+        return multipartUploadLimit(() => uploadLimit(uploadTask));
+      }
+      return uploadLimit(uploadTask);
+    }),
   );
 
   return {

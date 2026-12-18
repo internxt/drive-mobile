@@ -5,13 +5,13 @@ import { Abortable } from '../types';
 import { AbortError } from './errors';
 import { getNetwork } from './NetworkFacade';
 import { NetworkCredentials } from './requests';
+import { MAX_SIZE_FOR_SINGLE_UPLOAD } from './uploadLimits';
 
 export interface UploadFileParams {
   notifyProgress?: (progress: number) => void;
   signal?: AbortSignal;
 }
 
-const MAX_SIZE_FOR_SINGLE_UPLOAD = 100 * 1024 * 1024;
 const MULTIPART_PART_SIZE = 30 * 1024 * 1024;
 
 export async function uploadFile(
