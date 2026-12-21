@@ -1,13 +1,21 @@
-import { SdkManager } from '@internxt-mobile/services/common';
+import { imageService, PROFILE_PICTURE_CACHE_KEY, SdkManager } from '@internxt-mobile/services/common';
 import { UserSettings } from '@internxt/sdk/dist/shared/types/userSettings';
 import { configureStore } from '@reduxjs/toolkit';
 import asyncStorageService from '../../../services/AsyncStorageService';
 import authService from '../../../services/AuthService';
 import { clearMailLocalData } from '../../../services/mail/clearMailLocalData';
 import { photosLocalDB } from '../../../services/photos/database/photosLocalDB';
+import userService from '../../../services/UserService';
 import { AsyncStorageKey } from '../../../types';
 import { mailActions } from '../mail';
-import authReducer, { authActions, changePasswordThunk, enableTwoFactorThunk, signInThunk, signOutThunk } from './index';
+import authReducer, {
+  authActions,
+  changePasswordThunk,
+  enableTwoFactorThunk,
+  refreshUserThunk,
+  signInThunk,
+  signOutThunk,
+} from './index';
 
 jest.mock('../../../services/mail/clearMailLocalData', () => ({
   clearMailLocalData: jest.fn().mockResolvedValue(undefined),
@@ -216,5 +224,64 @@ describe('Enabling two-factor authentication', () => {
       '123456',
     );
     expect(store.getState().auth.securityDetails).toEqual({ encryptedSalt: 'the stored salt', tfaEnabled: true });
+  });
+});
+
+describe('Refreshing the session', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  test('when the session is refreshed, then the profile data from the response is saved in the user', async () => {
+    (userService.refreshUser as jest.Mock).mockResolvedValue({
+      user: { avatar: null, emailVerified: true, name: 'Test', lastname: 'User' },
+      newToken: 'a fresh photos token',
+    });
+    const store = makeStore();
+    store.dispatch(
+      authActions.setSignInData({
+        token: 'the access token',
+        photosToken: 'the photos token',
+        user: {
+          email: 'someone@example.com',
+          emailVerified: false,
+          name: 'Old',
+          lastname: 'Name',
+        } as unknown as UserSettings,
+      }),
+    );
+
+    await store.dispatch(refreshUserThunk() as never);
+
+    expect(userService.refreshUser).toHaveBeenCalledWith();
+    expect(store.getState().auth.user).toMatchObject({ emailVerified: true, name: 'Test', lastname: 'User' });
+    expect(store.getState().auth.token).toBe('the access token');
+  });
+
+  test('when the refreshed profile has an avatar, then the picture is cached and saved in the user', async () => {
+    const avatarUrl = 'https://example.com/avatar.jpg';
+    (imageService.deleteCachedImage as jest.Mock).mockResolvedValue(undefined);
+    (imageService.cacheImage as jest.Mock).mockResolvedValue(undefined);
+    (userService.refreshUser as jest.Mock).mockResolvedValue({
+      user: { avatar: avatarUrl, emailVerified: true, name: 'Test', lastname: 'User' },
+      newToken: 'a fresh photos token',
+    });
+    const store = makeStore();
+    store.dispatch(
+      authActions.setSignInData({
+        token: 'the access token',
+        photosToken: 'the photos token',
+        user: {
+          email: 'someone@example.com',
+          emailVerified: false,
+          name: 'Old',
+          lastname: 'Name',
+        } as unknown as UserSettings,
+      }),
+    );
+
+    await store.dispatch(refreshUserThunk() as never);
+
+    expect(imageService.deleteCachedImage).toHaveBeenCalledWith(PROFILE_PICTURE_CACHE_KEY);
+    expect(imageService.cacheImage).toHaveBeenCalledWith(avatarUrl, PROFILE_PICTURE_CACHE_KEY);
+    expect(store.getState().auth.user?.avatar).toBe(avatarUrl);
   });
 });

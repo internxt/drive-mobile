@@ -273,11 +273,8 @@ export const signOutThunk = createAsyncThunk<
 
 export const refreshUserThunk = createAsyncThunk<void, void, { state: RootState }>(
   'auth/refreshUser',
-  async (payload: void, { dispatch, getState }) => {
-    const { user: currentUserData } = getState().auth;
-
-    const res = await userService.refreshUser(currentUserData?.uuid as string);
-    const { user, oldToken: token } = res;
+  async (payload: void, { dispatch }) => {
+    const { user } = await userService.refreshUser();
     const { avatar, emailVerified, name, lastname } = user;
 
     if (avatar) {
@@ -286,7 +283,6 @@ export const refreshUserThunk = createAsyncThunk<void, void, { state: RootState 
     }
 
     dispatch(authActions.updateUser({ avatar, emailVerified, name, lastname }));
-    dispatch(authActions.setToken(token));
   },
 );
 

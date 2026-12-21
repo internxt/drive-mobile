@@ -1,5 +1,4 @@
 import { UpdateProfilePayload } from '@internxt/sdk/dist/drive/users/types';
-import { UserSettings } from '@internxt/sdk/dist/shared/types/userSettings';
 import { SdkManager } from './common/sdk/SdkManager';
 
 class UserService {
@@ -26,11 +25,8 @@ class UserService {
     return this.sdk.usersV2.updateUserAvatar({ avatar }, token);
   }
 
-  /**
-   * ! This endpoint accepts a body but is using GET method
-   */
-  public refreshUser(userUuid: string): Promise<{ user: UserSettings; oldToken: string; newToken: string }> {
-    return this.sdk.usersV2.getUserData({ userUuid });
+  public refreshUser() {
+    return this.sdk.usersV2.refreshUser();
   }
 
   public sendVerificationEmail() {
