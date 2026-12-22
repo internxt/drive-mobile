@@ -84,7 +84,7 @@ describe('Signing in', () => {
     const store = makeStore();
     const user = { email: 'someone@example.com', rootFolderId: 'root-uuid' } as unknown as UserSettings;
 
-    await store.dispatch(signInThunk({ user, token: 'token', newToken: 'photos token' }) as never);
+    await store.dispatch(signInThunk({ user, newToken: 'photos token' }) as never);
 
     expect(photosLocalDB.open).toHaveBeenCalledTimes(1);
   });
@@ -101,9 +101,7 @@ describe('Changing the account password', () => {
 
   const makeSignedInStore = () => {
     const store = makeStore();
-    store.dispatch(
-      authActions.setSignInData({ token: 'the old access token', photosToken: 'the old photos token', user: storedUser }),
-    );
+    store.dispatch(authActions.setSignInData({ photosToken: 'the old photos token', user: storedUser }));
     store.dispatch(authActions.setSessionPassword('the old one'));
     return store;
   };
@@ -111,7 +109,6 @@ describe('Changing the account password', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     (authService.doChangePassword as jest.Mock).mockResolvedValue({
-      token: 'a fresh access token',
       newToken: 'a fresh photos token',
       encryptedPrivateKeys: {
         ecc: 'the ecc key locked with the new password',
@@ -160,13 +157,19 @@ describe('Changing the account password', () => {
 
     await store.dispatch(changePasswordThunk({ newPassword: 'the new one' }) as never);
 
-    expect(asyncStorageService.saveItem).toHaveBeenCalledWith(AsyncStorageKey.Token, 'a fresh access token');
     expect(asyncStorageService.saveItem).toHaveBeenCalledWith(AsyncStorageKey.PhotosToken, 'a fresh photos token');
-    expect(SdkManager.setApiSecurity).toHaveBeenCalledWith({
-      token: 'a fresh access token',
-      newToken: 'a fresh photos token',
-    });
+    expect(SdkManager.init).toHaveBeenCalledWith({ newToken: 'a fresh photos token' });
     expect(store.getState().auth.sessionPassword).toBe('the new one');
+  });
+
+  test('when the password is changed and the response has no legacy token, then the new token and keys are saved without a legacy token', async () => {
+    const store = makeSignedInStore();
+
+    await store.dispatch(changePasswordThunk({ newPassword: 'the new one' }) as never);
+
+    expect(asyncStorageService.saveItem).toHaveBeenCalledWith(AsyncStorageKey.PhotosToken, 'a fresh photos token');
+    expect(asyncStorageService.saveItem).toHaveBeenCalledWith(AsyncStorageKey.User, expect.anything());
+    expect(asyncStorageService.saveItem).not.toHaveBeenCalledWith(AsyncStorageKey.Token, expect.anything());
   });
 
   test('when there is no password for the session, then nothing is asked of the server', async () => {
@@ -178,7 +181,7 @@ describe('Changing the account password', () => {
   });
 
   test('when the server does not return the new tokens, then the keys on the device are left as they were', async () => {
-    (authService.doChangePassword as jest.Mock).mockResolvedValue({ token: '', newToken: '' });
+    (authService.doChangePassword as jest.Mock).mockResolvedValue({ newToken: '' });
     const store = makeSignedInStore();
 
     await store.dispatch(changePasswordThunk({ newPassword: 'the new one' }) as never);
@@ -207,7 +210,6 @@ describe('Enabling two-factor authentication', () => {
     const store = makeStore();
     store.dispatch(
       authActions.setSignInData({
-        token: 'an access token',
         photosToken: 'a photos token',
         user: { email: 'someone@example.com' } as unknown as UserSettings,
       }),
@@ -238,7 +240,6 @@ describe('Refreshing the session', () => {
     const store = makeStore();
     store.dispatch(
       authActions.setSignInData({
-        token: 'the access token',
         photosToken: 'the photos token',
         user: {
           email: 'someone@example.com',
@@ -253,7 +254,7 @@ describe('Refreshing the session', () => {
 
     expect(userService.refreshUser).toHaveBeenCalledWith();
     expect(store.getState().auth.user).toMatchObject({ emailVerified: true, name: 'Test', lastname: 'User' });
-    expect(store.getState().auth.token).toBe('the access token');
+    expect(store.getState().auth.photosToken).toBe('the photos token');
   });
 
   test('when the refreshed profile has an avatar, then the picture is cached and saved in the user', async () => {
@@ -267,7 +268,6 @@ describe('Refreshing the session', () => {
     const store = makeStore();
     store.dispatch(
       authActions.setSignInData({
-        token: 'the access token',
         photosToken: 'the photos token',
         user: {
           email: 'someone@example.com',

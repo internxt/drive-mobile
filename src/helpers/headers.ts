@@ -7,7 +7,7 @@ export async function getHeaders(authToken?: string): Promise<Headers> {
   let storedAuthToken;
 
   if (!authToken) {
-    storedAuthToken = await asyncStorage.getItem(AsyncStorageKey.Token);
+    storedAuthToken = await asyncStorage.getItem(AsyncStorageKey.PhotosToken);
   } else {
     storedAuthToken = authToken;
   }

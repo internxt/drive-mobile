@@ -26,8 +26,8 @@ export class SdkManager {
    *  Sets the security details needed to create SDK clients
    * @param apiSecurity Security properties to be setted
    */
-  static init(apiSecurity: SdkManagerApiSecurity) {
-    SdkManager.setApiSecurity(apiSecurity);
+  static init({ newToken }: { newToken: string }) {
+    SdkManager.setApiSecurity({ token: newToken, newToken });
   }
 
   static setApiSecurity(apiSecurity: SdkManagerApiSecurity) {

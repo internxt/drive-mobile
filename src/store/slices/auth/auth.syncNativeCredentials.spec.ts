@@ -95,7 +95,7 @@ describe('auth thunks native credentials handoff', () => {
   });
 
   test('when the login completes, then the wrapper receives the new token', async () => {
-    await runThunk(signInThunk({ user, token: 'access-token', newToken: 'login-new-token' }));
+    await runThunk(signInThunk({ user, newToken: 'login-new-token' }));
 
     expect(setCredentialsMock).toHaveBeenCalledWith(
       expect.objectContaining({ bearerToken: 'login-new-token', rootFolderUuid: 'root-uuid-123' }),
@@ -109,9 +109,7 @@ describe('auth thunks native credentials handoff', () => {
       rootFolderId: 'root-folder-uuid',
     } as never;
 
-    await runThunk(
-      signInThunk({ user: userWithoutRootFolderUuid, token: 'access-token', newToken: 'login-new-token' }),
-    );
+    await runThunk(signInThunk({ user: userWithoutRootFolderUuid, newToken: 'login-new-token' }));
 
     expect(SdkManager.getInstance).not.toHaveBeenCalled();
     expect(asyncStorageService.saveItem).toHaveBeenCalledWith(
@@ -124,17 +122,15 @@ describe('auth thunks native credentials handoff', () => {
   test('when the account already carries the root folder uuid, then it is kept as it is', async () => {
     const userWithBothRootFolderFields = { ...(user as object), rootFolderId: 'other-root-folder-uuid' } as never;
 
-    await runThunk(
-      signInThunk({ user: userWithBothRootFolderFields, token: 'access-token', newToken: 'login-new-token' }),
-    );
+    await runThunk(signInThunk({ user: userWithBothRootFolderFields, newToken: 'login-new-token' }));
 
     expect(setCredentialsMock).toHaveBeenCalledWith(expect.objectContaining({ rootFolderUuid: 'root-uuid-123' }));
   });
 
   test('when the token is refreshed in the foreground, then the wrapper receives the refreshed token', async () => {
-    refreshAuthTokenMock.mockResolvedValue({ token: 'access-2', newToken: 'refreshed-new-token' });
+    refreshAuthTokenMock.mockResolvedValue({ newToken: 'refreshed-new-token' });
     getAuthCredentialsMock.mockResolvedValue({
-      credentials: { accessToken: 'access-2', photosToken: 'refreshed-new-token', user },
+      credentials: { photosToken: 'refreshed-new-token', user },
     });
 
     await runThunk(refreshTokensThunk());
@@ -144,7 +140,7 @@ describe('auth thunks native credentials handoff', () => {
 
   test('when a session stored by an older app version is restored at startup, then the wrapper receives the stored token and rootFolderId as the root uuid', async () => {
     getAuthCredentialsMock.mockResolvedValue({
-      credentials: { accessToken: 'access-3', photosToken: 'stored-new-token', user: legacyUser },
+      credentials: { photosToken: 'stored-new-token', user: legacyUser },
     });
 
     await runThunk(silentSignInThunk());
@@ -162,5 +158,13 @@ describe('auth thunks native credentials handoff', () => {
     await runThunk(signOutThunk({ reason: 'manual' }));
 
     expect(clearCredentialsMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('when the app signs in silently with a legacy token stored, then the legacy token is removed', async () => {
+    getAuthCredentialsMock.mockResolvedValue({ credentials: { photosToken: 'stored-new-token', user } });
+
+    await runThunk(silentSignInThunk());
+
+    expect(asyncStorageService.deleteItem).toHaveBeenCalledWith(AsyncStorageKey.Token);
   });
 });

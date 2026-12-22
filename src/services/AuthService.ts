@@ -24,7 +24,6 @@ enum AuthEventKey {
 
 export interface AuthCredentials {
   photosToken: string;
-  accessToken: string;
   user: UserSettings;
 }
 
@@ -43,10 +42,7 @@ class AuthService {
     try {
       const { credentials } = await this.getAuthCredentials();
 
-      SdkManager.init({
-        token: credentials.accessToken,
-        newToken: credentials.photosToken,
-      });
+      SdkManager.init({ newToken: credentials.photosToken });
     } catch {
       // Pass
     }
@@ -64,7 +60,7 @@ class AuthService {
 
       const refreshedLoginData = await this.refreshAuthToken(newToken);
 
-      if (!refreshedLoginData?.token || !refreshedLoginData?.newToken) {
+      if (!refreshedLoginData?.newToken) {
         throw new Error('Unable to refresh auth tokens');
       }
 
@@ -76,7 +72,6 @@ class AuthService {
 
       return {
         user,
-        token: refreshedLoginData.token,
         newToken: refreshedLoginData.newToken,
       };
     } catch (error) {
@@ -108,7 +103,7 @@ class AuthService {
   public async doChangePassword(params: {
     password: string;
     newPassword: string;
-  }): Promise<{ token: string; newToken: string; encryptedPrivateKeys: { ecc: string; kyber: string } }> {
+  }): Promise<{ newToken: string; encryptedPrivateKeys: { ecc: string; kyber: string } }> {
     const { credentials } = await this.getAuthCredentials();
     const user = await asyncStorageService.getUser();
 
@@ -147,7 +142,6 @@ class AuthService {
     });
 
     return {
-      token: changePasswordResult.token,
       newToken: changePasswordResult.newToken,
       encryptedPrivateKeys: {
         ecc: encryptedEccPrivateKey,
@@ -231,18 +225,17 @@ class AuthService {
   /**
    * Obtains the logged in user and associated tokens
    *
-   * @returns {Promise<AuthCredentials>} The user, photosToken and token for the session user
+   * @returns {Promise<AuthCredentials>} The user and photosToken for the session user
    */
   public async getAuthCredentials(): Promise<{ credentials: AuthCredentials }> {
-    const token = await asyncStorageService.getItem(AsyncStorageKey.Token);
     const photosToken = await asyncStorageService.getItem(AsyncStorageKey.PhotosToken);
     const user = await asyncStorageService.getUser();
 
-    if (!user || !token || !photosToken) {
+    if (!user || !photosToken) {
       throw new Error('Some credentials are missing, unable to retrieve auth credentials');
     }
     return {
-      credentials: { accessToken: token, photosToken, user },
+      credentials: { photosToken, user },
     };
   }
 
@@ -277,12 +270,12 @@ class AuthService {
    *
    * @param currentAuthToken The current auth token, needs to be still valid
    * @param isRetry Internal flag to prevent infinite retry loops
-   * @returns A valid set of token and newToken
+   * @returns A valid newToken
    */
   public async refreshAuthToken(
     currentAuthToken: string,
     isRetry = false,
-  ): Promise<{ newToken: string; token: string; user: UserSettings } | undefined> {
+  ): Promise<{ newToken: string; user: UserSettings } | undefined> {
     try {
       const result = await fetch(`${appService.constants.DRIVE_NEW_API_URL}/users/refresh`, {
         method: 'GET',
@@ -290,7 +283,7 @@ class AuthService {
       });
       const body = await result.json();
 
-      const { newToken, token, user } = body;
+      const { newToken, user } = body;
 
       if (!result.ok) {
         throw new Error('Tokens no longer valid, should sign out');
@@ -298,7 +291,6 @@ class AuthService {
 
       return {
         newToken,
-        token,
         user,
       };
     } catch (error) {

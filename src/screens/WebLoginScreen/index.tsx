@@ -47,7 +47,6 @@ function WebLoginScreen({ route, navigation }: RootStackScreenProps<'WebLogin'>)
           dispatch(
             authThunks.signInThunk({
               user: result.user,
-              token: result.token,
               newToken: result.newToken,
             }),
           );
