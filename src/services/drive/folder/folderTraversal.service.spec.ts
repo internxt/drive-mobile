@@ -407,6 +407,22 @@ describe('folderTraversalService.traverseFolder', () => {
         });
         expect(mockListChildren).toHaveBeenCalledTimes(2);
       });
+
+      test('when the user cancels while an empty folder is being read, then the scan stops as cancelled', async () => {
+        const controller = new AbortController();
+        let finishReading: (children: unknown[]) => void = () => undefined;
+        mockListChildren.mockReturnValue(
+          new Promise((resolve) => {
+            finishReading = resolve;
+          }),
+        );
+
+        const scan = folderTraversalService.traverseFolder(treeUri, controller.signal);
+        controller.abort();
+        finishReading([]);
+
+        await expect(scan).rejects.toMatchObject({ name: 'AbortError' });
+      });
     });
   });
 

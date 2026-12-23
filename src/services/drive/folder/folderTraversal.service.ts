@@ -62,7 +62,8 @@ const traverseFileUri = async ({ dirPath, rootPath, result, fileCount }: Travers
 /**
  * Traverses a SAF folder recursively with one provider query per folder.
  *
- * Checks signal.aborted before each query and each item so cancellation takes effect within one loop tick.
+ * Checks signal.aborted before and after each query and before each item so
+ * cancellation takes effect within one loop tick.
  */
 const traverseSafChildren = async (
   treeUri: string,
@@ -79,6 +80,9 @@ const traverseSafChildren = async (
   const children = await listChildren(treeUri, folderUri).catch((error: unknown) => {
     throw new FolderReadError(currentRelativePath, error);
   });
+  if (signal?.aborted) {
+    throw new DOMException('Folder scan cancelled', 'AbortError');
+  }
 
   for (const child of children) {
     if (signal?.aborted) {
