@@ -3,6 +3,7 @@ import { Alert } from 'react-native';
 import strings from '../../../../assets/lang/strings';
 import { listChildren } from '../../../../modules/saf-tree';
 import { FolderTree, FolderTreeNode } from '../../../types/drive/folderUpload';
+import { FolderReadError } from './errors';
 
 const MAX_FILES = 3000;
 
@@ -21,7 +22,9 @@ type TraverseContext = {
 };
 
 const traverseFileUri = async ({ dirPath, rootPath, result, fileCount }: TraverseContext): Promise<number> => {
-  const items = await RNFS.readDir(dirPath);
+  const items = await RNFS.readDir(dirPath).catch((error: unknown) => {
+    throw new FolderReadError(dirPath.slice(rootPath.length + 1), error);
+  });
 
   for (const item of items) {
     const isDirectory = item.isDirectory();
@@ -73,7 +76,9 @@ const traverseSafChildren = async (
     throw new DOMException('Folder scan cancelled', 'AbortError');
   }
 
-  const children = await listChildren(treeUri, folderUri);
+  const children = await listChildren(treeUri, folderUri).catch((error: unknown) => {
+    throw new FolderReadError(currentRelativePath, error);
+  });
 
   for (const child of children) {
     if (signal?.aborted) {
@@ -117,6 +122,7 @@ const traverseSafChildren = async (
  * @param uri - The folder URI to traverse
  * @returns An object with all discovered dirs and files as {@link FolderTreeNode} entries.
  * @throws {FolderTooLargeError} When the folder contains more than {@link MAX_FILES} files.
+ * @throws {FolderReadError} When the folder or one of its subfolders cannot be listed.
  * @throws {Error} When the URI scheme is not supported.
  */
 const traverseFolder = async (uri: string, signal?: AbortSignal): Promise<FolderTree> => {

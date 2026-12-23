@@ -17,6 +17,7 @@ import { DriveFileData } from '@internxt-mobile/types/drive/file';
 import strings from '../../../../../assets/lang/strings';
 import analytics, { DriveAnalyticsEvent } from '../../../../services/AnalyticsService';
 import { driveFolderService } from '../../../../services/drive/folder/driveFolder.service';
+import { FolderReadError } from '../../../../services/drive/folder/errors';
 import {
   createFolderWithMerge,
   getMaxDepth,
@@ -256,11 +257,13 @@ export const useFolderUpload = ({ uploadAndCreateFileEntry }: { uploadAndCreateF
 
     const uploadId = uuid.v4().toString();
     const abortController = new AbortController();
+    let pickedFolderName = '';
 
     try {
       // 1. Pick folder
       const picked = await folderUploadService.pickFolder();
       if (!picked) return;
+      pickedFolderName = picked.name;
       logger.info(`[useFolderUpload][${uploadId}] Folder: "${picked.name}" (${picked.uri})`);
 
       const startedAt = Date.now();
@@ -396,8 +399,14 @@ export const useFolderUpload = ({ uploadAndCreateFileEntry }: { uploadAndCreateF
           errorType: error.name,
           errorMessage: error.message,
         });
-        const castedError = errorService.castError(error, 'upload');
-        notificationsService.show({ type: NotificationType.Error, text1: castedError.message });
+        const notificationMessage =
+          err instanceof FolderReadError
+            ? (strings.formatString(
+                strings.errors.folderReadFailed,
+                err.folderPath ? `${pickedFolderName}/${err.folderPath}` : pickedFolderName,
+              ) as string)
+            : errorService.castError(error, 'upload').message;
+        notificationsService.show({ type: NotificationType.Error, text1: notificationMessage });
       }
     } finally {
       folderUploadCancellationService.clear(uploadId);
