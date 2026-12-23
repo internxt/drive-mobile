@@ -6,6 +6,7 @@ import uuid from 'react-native-uuid';
 import { useDrive } from '@internxt-mobile/hooks/drive';
 import { logger } from '@internxt-mobile/services/common';
 import { stripFileUri } from '@internxt-mobile/services/common/uri/uriHelpers';
+import { UPLOAD_FREE_SPACE_MULTIPLIER } from '@internxt-mobile/services/drive/file/utils/deviceStorageErrors';
 import { EmptyFileNotAllowedError } from '@internxt-mobile/services/drive/file/utils/emptyFileErrors';
 import {
   FileSizeExceededError,
@@ -45,8 +46,8 @@ import { FolderTreeNode } from '../../../../types/drive/folderUpload';
 import { NameCollisionAction } from '../../NameCollisionModal';
 
 const MIN_PROGRESS_DISPATCH_INTERVAL = 300;
-const ANDROID_TEMP_COPIES_PER_FILE = 2;
-const IOS_TEMP_COPIES_PER_FILE = 1;
+// On iOS only the encrypted copy is written: the original file is read in place.
+const IOS_FOLDER_UPLOAD_FREE_SPACE_MULTIPLIER = 1.3;
 
 // eslint-disable-next-line @typescript-eslint/no-empty-function
 const noopProgress: ProgressCallback = () => {};
@@ -316,15 +317,17 @@ export const useFolderUpload = ({ uploadAndCreateFileEntry }: { uploadAndCreateF
 
       // 4. Device space check
       if (tree.files.length > 0) {
-        const tempCopiesPerFile = Platform.OS === 'android' ? ANDROID_TEMP_COPIES_PER_FILE : IOS_TEMP_COPIES_PER_FILE;
         const requiredSpace = getFolderUploadRequiredSpace({
           fileSizes: tree.files.map((file) => file.size),
           concurrentUploads: FOLDER_UPLOAD_CONCURRENCY,
           concurrentMultipartUploads: FOLDER_MULTIPART_UPLOAD_CONCURRENCY,
           multipartThreshold: MAX_SIZE_FOR_SINGLE_UPLOAD,
-          tempCopiesPerFile,
         });
-        const hasDeviceSpace = await fileSystemService.checkAvailableStorage(requiredSpace).catch(() => true);
+        const freeSpaceMultiplier =
+          Platform.OS === 'android' ? UPLOAD_FREE_SPACE_MULTIPLIER : IOS_FOLDER_UPLOAD_FREE_SPACE_MULTIPLIER;
+        const hasDeviceSpace = await fileSystemService
+          .checkAvailableStorage(requiredSpace, freeSpaceMultiplier)
+          .catch(() => true);
         if (!hasDeviceSpace) {
           dispatch(uiActions.setShowNotEnoughDeviceSpaceModal(true));
           return;

@@ -4,13 +4,12 @@ const THRESHOLD = 100;
 const CONCURRENT_UPLOADS = 6;
 const CONCURRENT_MULTIPART_UPLOADS = 3;
 
-const getRequiredSpace = (fileSizes: number[], tempCopiesPerFile = 1) =>
+const getRequiredSpace = (fileSizes: number[]) =>
   getFolderUploadRequiredSpace({
     fileSizes,
     concurrentUploads: CONCURRENT_UPLOADS,
     concurrentMultipartUploads: CONCURRENT_MULTIPART_UPLOADS,
     multipartThreshold: THRESHOLD,
-    tempCopiesPerFile,
   });
 
 describe('Getting the device space a folder upload needs', () => {
@@ -34,11 +33,7 @@ describe('Getting the device space a folder upload needs', () => {
   });
 
   test('when there are no files, then no space is needed', () => {
-    expect(getRequiredSpace([], 2)).toBe(0);
-  });
-
-  test('when each file needs several temporary copies, then the total is multiplied by them', () => {
-    expect(getRequiredSpace([10, 20], 2)).toBe(60);
+    expect(getRequiredSpace([])).toBe(0);
   });
 
   test('when the space is calculated, then the list of sizes keeps its order', () => {
