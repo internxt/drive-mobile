@@ -174,9 +174,13 @@ class AuthService {
     return this.sdk.authV2.generateTwoFactorAuthQR(newToken);
   }
 
-  public async enable2FA(backupKey: string, code: string) {
+  public async enable2FA(encryptedSalt: string, password: string, backupKey: string, code: string) {
+    const salt = decryptText(encryptedSalt);
+    const { hash } = passToHash({ password: password, salt });
+    const encryptedPassword = encryptText(hash);
     const newToken = SdkManager.getInstance().getApiSecurity().newToken;
-    return this.sdk.authV2.storeTwoFactorAuthKey(backupKey, code, newToken);
+
+    return this.sdk.authV2.storeTwoFactorAuthKey(backupKey, code, encryptedPassword, newToken);
   }
 
   public getSecurityDetails(email: string) {

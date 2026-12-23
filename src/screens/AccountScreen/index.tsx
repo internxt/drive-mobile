@@ -5,27 +5,21 @@ import { CaretRight, CheckCircle, Warning } from 'phosphor-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, ScrollView, TouchableWithoutFeedback, View } from 'react-native';
 import storageService from 'src/services/StorageService';
-import { paymentsSelectors } from 'src/store/slices/payments';
 import { useCountdown } from 'usehooks-ts';
 import strings from '../../../assets/lang/strings';
-import AppButton from '../../components/AppButton';
 import AppScreen from '../../components/AppScreen';
 import AppScreenTitle from '../../components/AppScreenTitle';
 import AppText from '../../components/AppText';
 import SecurityModal from '../../components/modals/SecurityModal';
 import SettingsGroup from '../../components/SettingsGroup';
 import UserProfilePicture from '../../components/UserProfilePicture';
-import { openUrl } from '../../helpers/utils';
 import useGetColor from '../../hooks/useColor';
-import { PRICING_URL } from '../../services/drive/constants';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { authSelectors, authThunks } from '../../store/slices/auth';
 import { uiActions } from '../../store/slices/ui';
 import { SettingsScreenProps } from '../../types/navigation';
 
 function AccountScreen({ navigation }: SettingsScreenProps<'Account'>): JSX.Element {
-  const showBilling = useAppSelector(paymentsSelectors.shouldShowBilling);
-
   const [verificationEmailTime, { startCountdown, resetCountdown }] = useCountdown({
     countStart: 90,
     intervalMs: 1000,
@@ -46,7 +40,6 @@ function AccountScreen({ navigation }: SettingsScreenProps<'Account'>): JSX.Elem
   const { limit } = useAppSelector((state) => state.storage);
   const user = useAppSelector((state) => state.auth.user);
   const userFullName = useAppSelector(authSelectors.userFullName);
-  const hasPaidPlan = useAppSelector(paymentsSelectors.hasPaidPlan);
   const { isSecurityModalOpen } = useAppSelector((state) => state.ui);
 
   useEffect(() => {
@@ -81,13 +74,6 @@ function AccountScreen({ navigation }: SettingsScreenProps<'Account'>): JSX.Elem
     } else {
       Alert.alert(strings.screens.AccountScreen.warningUnableToDeleteAccount);
     }
-  };
-  const onBillingPressed = () => {
-    openUrl(PRICING_URL);
-  };
-
-  const onManageSubscriptionPressed = () => {
-    navigation.navigate('Plan');
   };
   const onSecurityModalClosed = () => dispatch(uiActions.setIsSecurityModalOpen(false));
 
@@ -226,26 +212,8 @@ function AccountScreen({ navigation }: SettingsScreenProps<'Account'>): JSX.Elem
                         {strings.subscriptions[subscription.type]}
                       </AppText>
                     </View>
-                    {showBilling ? (
-                      hasPaidPlan ? (
-                        <View className="flex-row items-center">
-                          <AppText className="mr-2.5" style={{ color: getColor('text-gray-40') }}>
-                            {strings.buttons.manage}
-                          </AppText>
-                          <CaretRight color={getColor('text-gray-40')} size={20} />
-                        </View>
-                      ) : (
-                        <AppButton
-                          type="accept"
-                          title={strings.buttons.upgrade}
-                          onPress={onBillingPressed}
-                          className="rounded-3xl px-8 py-2"
-                        />
-                      )
-                    ) : null}
                   </View>
                 ),
-                onPress: hasPaidPlan && showBilling ? onManageSubscriptionPressed : undefined,
               },
             ]}
           />

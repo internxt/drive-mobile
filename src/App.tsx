@@ -1,5 +1,4 @@
 import Portal from '@burstware/react-native-portal';
-import * as Linking from 'expo-linking';
 import * as NavigationBar from 'expo-navigation-bar';
 import { useEffect, useState } from 'react';
 import { AppStateStatus, KeyboardAvoidingView, NativeEventSubscription, Platform, Text, View } from 'react-native';
@@ -80,7 +79,6 @@ function AppContent(): JSX.Element {
     if (state === 'active') {
       dispatch(appActions.setLastScreenLock(Date.now()));
       dispatch(authThunks.checkAndRefreshTokenThunk());
-      dispatch(paymentsThunks.checkShouldDisplayBilling());
     }
 
     if (state === 'inactive') {
@@ -132,18 +130,8 @@ function AppContent(): JSX.Element {
   };
 
   useEffect(() => {
-    const subscription = Linking.addEventListener('url', onDeeplinkChange);
     handleStorageMigration();
-    return () => {
-      subscription.remove();
-    };
   }, []);
-
-  const onDeeplinkChange: Linking.URLListener = (change) => {
-    if (change.url.includes('checkout')) {
-      dispatch(uiActions.setIsPlansModalOpen(false));
-    }
-  };
 
   const initializeApp = async () => {
     try {

@@ -65,20 +65,6 @@ const translations = {
           [BiometricAccessType.Pin]: 'Use Pin',
         },
       },
-      PlanScreen: {
-        subscriptionTitle: 'Subscription',
-        lifetimeTitle: 'Lifetime',
-        paymentMethod: {
-          title: 'Payment method',
-        },
-        invoices: {
-          title: 'Invoices',
-          empty: 'Issued invoices will appear here when you have a paid subscription plan.',
-          billingDate: 'Billing date',
-          plan: 'Plan',
-        },
-        newChargeOn: 'New charge {0}',
-      },
       TrashScreen: {
         title: 'Trash',
         empty: {
@@ -604,7 +590,6 @@ const translations = {
         trash: 'Trash',
         account: {
           title: 'Account',
-          advice: 'Profile, billing and security',
           adviceNoBilling: 'Profile and security',
         },
         general: 'General',
@@ -744,20 +729,16 @@ const translations = {
       sing_up: 'Create account',
       descrypting: 'Decrypting...',
       cancel: 'Cancel',
-      cancelling: 'Cancelling',
       upload: 'Upload',
       confirm: 'Confirm',
       move: 'Move',
       moveHere: 'Move here',
       share: 'Share',
-      upgrade: 'Upgrade',
-      upgradeNow: 'Upgrade now',
       uploadFiles: 'Upload files',
       uploadFolder: 'Upload folder',
       uploadFromCameraRoll: 'Upload from camera roll',
       takeAPhotoAnUpload: 'Take a photo and upload',
       newFolder: 'New folder',
-      changePlan: 'Change plan',
       select: 'Select',
       selectAll: 'Select all',
       info: 'Info',
@@ -796,8 +777,6 @@ const translations = {
       disable: 'Disable',
       disabling: 'Disabling',
       rename: 'Rename',
-      cancelSubscription: 'Cancel subscription',
-      manage: 'Manage',
       sending: 'Sending',
       showStorageSpace: 'View device storage',
       linkCopiedToClipboard: 'Link copied to clipboard',
@@ -935,21 +914,6 @@ const translations = {
         title: 'Empty Drive trash?',
         message: 'All items in the drive trash will be permanently deleted. This action cannot be undone.',
       },
-      CancelSubscription: {
-        title: 'Cancel subscription',
-        steps: {
-          'cancel-subscription': {
-            advice: '{0} are you sure you want to cancel your subscription?',
-            storageDowngradeWarning:
-              'You have {0} in use, if you downgrade you won’t be able to sync, share or upload anything until usage is below {1}.',
-            storageDowngrade: 'You will go from {0} to just {1}',
-          },
-          confirmation: {
-            advice: 'We’ve sent you a email confirmation, click the link in the message to cancel your subscription.',
-            spam: 'Didn’t recieved the confirmation email?\nCheck in your spam inbox',
-          },
-        },
-      },
       downloadingFile: {
         title: 'Downloading file...',
         of: 'of',
@@ -957,25 +921,6 @@ const translations = {
       downloadingFiles: {
         title: 'Downloading files...',
         progress: '{0} of {1}',
-      },
-      Plans: {
-        selectBillingPeriod: 'Select billing period',
-        yourCurrentPlan: 'Your current plan is',
-        changePlan: {
-          title: 'Change plan',
-          message: 'Please confirm changes',
-        },
-        title: 'Upgrade storage',
-        advice: 'Upgrade now to get more storage for all your memories, documents and backups',
-        howMuchStorage: 'How much storage you want?',
-        moneyBack: '30 Days money-back guarantee',
-        cancelAtAnyMoment: 'Cancel at any moment',
-        subscriptionRenew:
-          'Subscriptions automatically renew unless you cancel your subscription at least 24 hours before the current period ends. To manage your subscription please go to “Account” > “Subscription”. Thank you for reading the fine print and considering subscribing to Internxt.',
-        freeUpSpace: {
-          title: 'You are over {0}',
-          message: 'By downgrading you understand that sync will stop and you won’t be able to add more files',
-        },
       },
       EnableTwoFactor: {
         title: 'Enable 2FA',
@@ -1205,8 +1150,6 @@ const translations = {
       disable2FA: 'Error disabling 2FA',
       sendVerificationEmail: 'Error sending verification email',
       changePassword: 'Error changing password',
-      loadPrices: 'Error loading prices',
-      cancelSubscription: 'Error cancelling subscription',
       notEnoughSpaceOnDevice: 'Not enough storage space available for download',
       fileAlreadyDownloading: 'File is already downloading, stopping download',
       genericError: 'An unexpected error occurred. Please try again.',
@@ -1321,20 +1264,6 @@ const translations = {
           [BiometricAccessType.FingerPrint]: 'Usar tu huella',
           [BiometricAccessType.Pin]: 'Usar tu pin',
         },
-      },
-      PlanScreen: {
-        subscriptionTitle: 'Suscripción',
-        lifetimeTitle: 'Lifetime',
-        paymentMethod: {
-          title: 'Método de pago',
-        },
-        invoices: {
-          title: 'Facturas',
-          empty: 'Las facturas emitidas aparecerán aquí cuando tengas un plan de suscripción de pago.',
-          billingDate: 'Fecha de facturación',
-          plan: 'Plan',
-        },
-        newChargeOn: 'Nuevo cargo el {0}',
       },
       PreviewScreen: {
         noPreviewAvailable: 'Preview no disponible para este archivo',
@@ -1868,7 +1797,6 @@ const translations = {
         trash: 'Papelera',
         account: {
           title: 'Cuenta',
-          advice: 'Perfil, facturación y seguridad',
           adviceNoBilling: 'Perfil y seguridad',
         },
         general: 'General',
@@ -2004,21 +1932,17 @@ const translations = {
       sing_up: 'Registarse',
       descrypting: 'Desencriptando...',
       cancel: 'Cancelar',
-      cancelling: 'Cancelando',
       upload: 'Subir',
       confirm: 'Confirmar',
       move: 'Mover',
       save: 'Guardar',
       moveHere: 'Mover aquí',
       share: 'Compartir',
-      upgrade: 'Mejorar',
-      upgradeNow: 'Comprar espacio',
       uploadFiles: 'Subir archivos',
       uploadFolder: 'Subir carpeta',
       uploadFromCameraRoll: 'Subir desde la galería',
       takeAPhotoAnUpload: 'Tomar una foto y subir',
       newFolder: 'Nueva carpeta',
-      changePlan: 'Cambiar plan',
       select: 'Seleccionar',
       selectAll: 'Seleccionar todo',
       info: 'Información',
@@ -2056,8 +1980,6 @@ const translations = {
       disable: 'Deshabilitar',
       disabling: 'Deshabilitando',
       rename: 'Renombrar',
-      cancelSubscription: 'Cancelar suscripción',
-      manage: 'Gestionar',
       sending: 'Enviando',
       showStorageSpace: 'Ver espacio usado',
       linkCopiedToClipboard: 'Link copiado',
@@ -2201,42 +2123,6 @@ const translations = {
       confirmSavePhoto: {
         title: 'Esta foto ya existe en tu galería',
         message: '¿Quieres duplicarla en tu galería  de todas formas?',
-      },
-      CancelSubscription: {
-        title: 'Cancelar suscripción',
-        steps: {
-          'cancel-subscription': {
-            advice: '{0}, ¿estás seguro de que quieres cancelar tu suscripción?',
-            storageDowngradeWarning:
-              'Tienes {0} en uso. Si cancelas tu plan no podrás sincronizar, compartir o subir nada hasta que tu espacio ocupado esté por debajo de {1}.',
-            storageDowngrade: 'Pasarás de {0} a solo {1}',
-          },
-          confirmation: {
-            advice:
-              'Te hemos enviado un email de confirmación. Haz click en el enlace dentro del email para cancelar tu suscripción.',
-            spam: '¿No has recibido el email de confirmación?\nComprueba tu bandeja de correo no deseado.',
-          },
-        },
-      },
-      Plans: {
-        changePlan: {
-          title: 'Cambiar plan',
-          message: 'Por favor confirma tus cambios',
-        },
-        selectBillingPeriod: 'Elige tu período de facturación',
-        yourCurrentPlan: 'Tu plan actual es',
-        title: 'Comprar espacio',
-        advice: 'Mejora tu plan ahora para obtener más almacenamiento para todos tus recuerdos y documentos de trabajo',
-        howMuchStorage: '¿Cuánto almacenamiento quieres?',
-        moneyBack: 'Garantía de devolución de dinero de 30 días',
-        cancelAtAnyMoment: 'Cancela en cualquier momento',
-        subscriptionRenew:
-          'Las suscripciones se renuevan automáticamente a menos que cancele su suscripción al menos 24 horas antes de que finalice el período actual. Para administrar su suscripción, vaya a "Cuenta" > "Suscripción". Gracias por leer la letra pequeña y considerar suscribirte a Internxt.',
-
-        freeUpSpace: {
-          title: 'Tienes más de {0}',
-          message: 'Al reducir el espacio, entiendes que la sincronización se detendrá y no podrás subir más archivos.',
-        },
       },
       EnableTwoFactor: {
         title: 'Habilitar 2FA',
@@ -2470,8 +2356,6 @@ const translations = {
       disable2FA: 'Error deshabilitando 2FA',
       sendVerificationEmail: 'Error enviando email de verificación',
       changePassword: 'Error cambiando contraseña',
-      loadPrices: 'Error cargando precios',
-      cancelSubscription: 'Error cancelando suscripción',
       notEnoughSpaceOnDevice: 'No hay suficiente espacio de almacenamiento disponible para la descarga',
       fileAlreadyDownloading: 'El archivo ya se está descargando, deteniendo la descarga',
       genericError: 'Se ha producido un error inesperado. Por favor, inténtelo de nuevo.',

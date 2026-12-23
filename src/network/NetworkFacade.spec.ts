@@ -157,3 +157,22 @@ describe('Cancelling a multipart download', () => {
     expect(mockStopDownload).toHaveBeenCalledTimes(CONCURRENT_CHUNKS);
   });
 });
+
+describe('Creating the encrypted part paths of a multipart upload', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('when two uploads start in the same millisecond, then their part paths are different', () => {
+    jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    const facade = new NetworkFacade({} as Network) as unknown as {
+      createEncryptedPartPaths: (parts: number) => string[];
+    };
+
+    const firstUploadPaths = facade.createEncryptedPartPaths(3);
+    const secondUploadPaths = facade.createEncryptedPartPaths(3);
+
+    expect(firstUploadPaths).toHaveLength(3);
+    expect(firstUploadPaths.filter((path) => secondUploadPaths.includes(path))).toEqual([]);
+  });
+});

@@ -1,6 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
 import { Keyboard, TouchableWithoutFeedback, View, ViewStyle, useColorScheme } from 'react-native';
 import Modal from 'react-native-modal';
+import { useCloseOnBackPress } from 'src/hooks/common/useCloseOnBackPress/useCloseOnBackPress';
 import useGetColor from '../../../hooks/useColor';
 import { cssInterop } from 'nativewind';
 
@@ -38,6 +39,8 @@ const CenterModal = ({
     onClosed();
   };
 
+  useCloseOnBackPress(isOpen, handleOnClose, backButtonClose);
+
   const statusBarStyle = isDark ? 'light' : 'dark';
 
   return (
@@ -46,7 +49,6 @@ const CenterModal = ({
       onModalHide={handleOnClose}
       onModalShow={onOpened}
       onBackdropPress={backdropPressToClose ? handleOnClose : undefined}
-      onBackButtonPress={backButtonClose ? handleOnClose : undefined}
       style={{ margin: 0, justifyContent: 'flex-start' }}
       animationInTiming={250}
       animationOutTiming={250}

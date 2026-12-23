@@ -2,6 +2,7 @@ import { TouchableHighlight, TouchableWithoutFeedback, View } from 'react-native
 import Modal from 'react-native-modal';
 
 import AppText from 'src/components/AppText';
+import { useCloseOnBackPress } from 'src/hooks/common/useCloseOnBackPress/useCloseOnBackPress';
 import strings from '../../../../assets/lang/strings';
 import useGetColor from '../../../hooks/useColor';
 import { useAppDispatch, useAppSelector } from '../../../store/hooks';
@@ -17,12 +18,13 @@ const NotEnoughDeviceSpaceModal = (): JSX.Element => {
     dispatch(uiActions.setShowNotEnoughDeviceSpaceModal(false));
   };
 
+  useCloseOnBackPress(isVisible, handleClose);
+
   return (
     <Modal
       isVisible={isVisible}
       onModalHide={handleClose}
       onBackdropPress={handleClose}
-      onBackButtonPress={handleClose}
       style={{ margin: 0, justifyContent: 'flex-end' }}
       animationIn="slideInUp"
       animationOut="slideOutDown"

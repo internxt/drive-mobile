@@ -1,5 +1,4 @@
 import analytics from '@internxt-mobile/services/AnalyticsService';
-import { FolderMeta } from '@internxt-mobile/types/drive/folder';
 import { DriveItemStatus, DriveListItem } from '@internxt-mobile/types/drive/item';
 import drive from '@internxt-mobile/services/drive';
 import { deleteDriveItemsPermanently, moveItemsToTrash, restoreDriveItems } from './trash';
@@ -159,7 +158,6 @@ describe('Restoring items from the trash', () => {
     jest.mocked(drive.trash.restoreFolder).mockImplementationOnce(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       isFolderRestoreFinished = true;
-      return {} as FolderMeta;
     });
 
     const result = await restoreDriveItems([

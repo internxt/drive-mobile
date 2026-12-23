@@ -7,7 +7,8 @@ import type {
   FetchTrashContentResponse as SdkFetchTrashContentResponse,
   FolderAncestor as SdkFolderAncestor,
   FolderChild as SdkFolderChild,
-  FolderMeta as SdkFolderMeta,
+  FetchExistentFoldersResponse as SdkFetchExistentFoldersResponse,
+  FetchFolderMetaResponse as SdkFetchFolderMetaResponse,
 } from '@internxt/sdk/dist/drive/storage/types';
 import { WithoutDeprecatedItemFields } from './deprecatedFields';
 import { DriveFileData } from './file';
@@ -37,12 +38,14 @@ export type FetchTrashContentResponse = {
 
 export type CreateFolderResponse = WithoutDeprecatedItemFields<SdkCreateFolderResponse>;
 
-export type FolderMeta = WithoutDeprecatedItemFields<SdkFolderMeta>;
+export type FolderMeta = Omit<WithoutDeprecatedItemFields<SdkFetchFolderMetaResponse>, 'plainName'> & {
+  plainName?: string | null;
+};
 
 export type FolderAncestor = WithoutDeprecatedItemFields<SdkFolderAncestor> & { parentUuid?: string | null };
 
 export type CheckDuplicatedFoldersResponse = {
-  existentFolders: DriveFolderData[];
+  existentFolders: WithoutDeprecatedItemFields<SdkFetchExistentFoldersResponse['existentFolders'][number]>[];
 };
 
 /**

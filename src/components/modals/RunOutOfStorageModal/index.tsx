@@ -3,13 +3,11 @@ import { TouchableHighlight, TouchableWithoutFeedback, View } from 'react-native
 import Modal from 'react-native-modal';
 
 import AppText from 'src/components/AppText';
+import { useCloseOnBackPress } from 'src/hooks/common/useCloseOnBackPress/useCloseOnBackPress';
 import RunOutImage from '../../../../assets/images/modals/runout.svg';
 import strings from '../../../../assets/lang/strings';
-import { openUrl } from '../../../helpers/utils';
 import useGetColor from '../../../hooks/useColor';
-import { PRICING_URL } from '../../../services/drive/constants';
 import { useAppDispatch, useAppSelector } from '../../../store/hooks';
-import { paymentsSelectors } from '../../../store/slices/payments';
 import { uiActions } from '../../../store/slices/ui';
 import { INFINITE_PLAN } from '../../../types';
 
@@ -19,7 +17,6 @@ function RunOutOfStorageModal(): JSX.Element {
   const { limit, totalUsage } = useAppSelector((state) => state.storage);
 
   const { showRunOutOfSpaceModal } = useAppSelector((state) => state.ui);
-  const showBilling = useAppSelector(paymentsSelectors.shouldShowBilling);
 
   const getLimitString = () => {
     if (limit === 0) {
@@ -36,22 +33,18 @@ function RunOutOfStorageModal(): JSX.Element {
     return prettysize(totalUsage);
   };
 
-  const onUpgradeNowButtonPressed = () => {
-    dispatch(uiActions.setShowRunOutSpaceModal(false));
-    openUrl(PRICING_URL);
-  };
-
   const handleClose = () => {
     dispatch(uiActions.setShowDeleteModal(false));
     dispatch(uiActions.setShowRunOutSpaceModal(false));
   };
+
+  useCloseOnBackPress(showRunOutOfSpaceModal, handleClose);
 
   return (
     <Modal
       isVisible={showRunOutOfSpaceModal}
       onModalHide={handleClose}
       onBackdropPress={handleClose}
-      onBackButtonPress={handleClose}
       style={{ margin: 0, justifyContent: 'flex-end' }}
       animationIn="slideInUp"
       animationOut="slideOutDown"
@@ -99,27 +92,15 @@ function RunOutOfStorageModal(): JSX.Element {
               <AppText className="text-sm text-center text-gray-50">{strings.modals.OutOfSpaceModal.advice}</AppText>
             </View>
 
-            {showBilling ? (
-              <TouchableHighlight
-                underlayColor={getColor('text-primary-dark')}
-                className="bg-primary rounded-lg py-2 mx-6 items-center justify-center"
-                onPress={onUpgradeNowButtonPressed}
-              >
-                <AppText className="text-lg text-white" medium>
-                  {strings.buttons.upgradeNow}
-                </AppText>
-              </TouchableHighlight>
-            ) : (
-              <TouchableHighlight
-                underlayColor={getColor('text-gray-10')}
-                className="bg-gray-5 rounded-lg py-2 mx-6 items-center justify-center"
-                onPress={handleClose}
-              >
-                <AppText className="text-lg text-gray-80" medium>
-                  {strings.buttons.close}
-                </AppText>
-              </TouchableHighlight>
-            )}
+            <TouchableHighlight
+              underlayColor={getColor('text-gray-10')}
+              className="bg-gray-5 rounded-lg py-2 mx-6 items-center justify-center"
+              onPress={handleClose}
+            >
+              <AppText className="text-lg text-gray-80" medium>
+                {strings.buttons.close}
+              </AppText>
+            </TouchableHighlight>
           </View>
         </View>
       </View>

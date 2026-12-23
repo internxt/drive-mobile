@@ -1,5 +1,4 @@
 import {
-  AttachmentRef,
   DeliveryMode,
   EmailListResponse,
   EmailSummaryResponse,
@@ -26,6 +25,7 @@ import {
   MailboxId,
   OutgoingEmail,
   OutgoingForward,
+  OutgoingAttachmentRef,
   OutgoingNewEmail,
   OutgoingReply,
   UploadedAttachments,
@@ -274,7 +274,7 @@ export const uploadAttachment = async (
   file: MailAttachment,
   attachmentsSessionKey: Uint8Array,
   abortSignal?: AbortSignal,
-): Promise<AttachmentRef> => {
+): Promise<OutgoingAttachmentRef> => {
   const encryptedPath = fs.tmpFilePath(uuid.v4() as string);
 
   try {
@@ -394,7 +394,7 @@ type NormalizedRecipients = {
 
 type EncryptedMessagePayload = {
   encryption: NonNullable<SendEmailRequest['encryption']>;
-  attachments: AttachmentRef[];
+  attachments: OutgoingAttachmentRef[];
 };
 
 /**
@@ -485,7 +485,7 @@ export const encryptMessageForRecipients = async ({
   const attachmentsSessionKey = uploadedAttachments
     ? base64ToUint8Array(uploadedAttachments.attachmentsSessionKey)
     : genSymmetricKey();
-  const newlyUploadedAttachments: AttachmentRef[] = [];
+  const newlyUploadedAttachments: OutgoingAttachmentRef[] = [];
 
   for (const file of files) {
     newlyUploadedAttachments.push(await uploadAttachment(file, attachmentsSessionKey));

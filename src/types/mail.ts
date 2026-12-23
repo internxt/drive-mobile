@@ -1,4 +1,6 @@
-import type { AttachmentRef } from '@internxt/sdk/dist/mail/types';
+import type { components } from '@internxt/sdk/dist/mail/schema';
+
+export type OutgoingAttachmentRef = components['schemas']['AttachmentRefDto'];
 
 export type MailAccountStatus = 'ready' | 'notSetUp';
 
@@ -46,7 +48,7 @@ export type OutgoingForward = Omit<OutgoingEmail, 'text'> & {
 
 export type UploadedAttachments = {
   attachmentsSessionKey: string;
-  attachments: AttachmentRef[];
+  attachments: OutgoingAttachmentRef[];
 };
 
 export type DraftContent = {
