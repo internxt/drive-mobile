@@ -1214,6 +1214,7 @@ const translations = {
       rateLimitUpload: "Your upload couldn't be completed right now. Please wait a moment and try again.",
       rateLimitDownload: "Your download couldn't be completed right now. Please wait a moment and try again.",
       rateLimitContent: "Content couldn't be loaded right now. Please wait a moment and try again.",
+      folderReadFailed: 'Could not read the folder "{0}". Nothing was uploaded.',
     },
     security: {
       alerts: {
@@ -2482,6 +2483,7 @@ const translations = {
         'No se ha podido completar la descarga en este momento. Por favor, espera un momento e inténtalo de nuevo.',
       rateLimitContent:
         'No se ha podido cargar el contenido en este momento. Por favor, espera un momento e inténtalo de nuevo.',
+      folderReadFailed: 'No se pudo leer la carpeta "{0}". No se ha subido nada.',
     },
     security: {
       alerts: {
