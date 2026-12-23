@@ -1,0 +1,1 @@
+export const MAX_SIZE_FOR_SINGLE_UPLOAD = 100 * 1024 * 1024;

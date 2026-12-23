@@ -6,6 +6,7 @@ import uuid from 'react-native-uuid';
 import { useDrive } from '@internxt-mobile/hooks/drive';
 import { logger } from '@internxt-mobile/services/common';
 import { stripFileUri } from '@internxt-mobile/services/common/uri/uriHelpers';
+import { UPLOAD_FREE_SPACE_MULTIPLIER } from '@internxt-mobile/services/drive/file/utils/deviceStorageErrors';
 import { EmptyFileNotAllowedError } from '@internxt-mobile/services/drive/file/utils/emptyFileErrors';
 import {
   FileSizeExceededError,
@@ -20,6 +21,8 @@ import { driveFolderService } from '../../../../services/drive/folder/driveFolde
 import { FolderReadError } from '../../../../services/drive/folder/errors';
 import {
   createFolderWithMerge,
+  FOLDER_MULTIPART_UPLOAD_CONCURRENCY,
+  FOLDER_UPLOAD_CONCURRENCY,
   getMaxDepth,
   uploadFolderContents,
 } from '../../../../services/drive/folder/folderOrchestration.service';
@@ -29,7 +32,9 @@ import {
 } from '../../../../services/drive/folder/folderTraversal.service';
 import { folderUploadService } from '../../../../services/drive/folder/folderUpload.service';
 import { folderUploadCancellationService } from '../../../../services/drive/folder/folderUploadCancellation.service';
+import { MAX_SIZE_FOR_SINGLE_UPLOAD } from '../../../../network/uploadLimits';
 import { buildFolderUploadTempFileName } from '../../../../services/drive/folder/utils/buildFolderUploadTempFileName';
+import { getFolderUploadRequiredSpace } from '../../../../services/drive/folder/utils/getFolderUploadRequiredSpace';
 import { getUniqueFolderName } from '../../../../services/drive/folder/utils/getUniqueFolderName';
 import { driveTrashService } from '../../../../services/drive/trash/driveTrash.service';
 import fileSystemService from '../../../../services/FileSystemService';
@@ -43,6 +48,8 @@ import { FolderTreeNode } from '../../../../types/drive/folderUpload';
 import { NameCollisionAction } from '../../NameCollisionModal';
 
 const MIN_PROGRESS_DISPATCH_INTERVAL = 300;
+// On iOS only the encrypted copy is written: the original file is read in place.
+const IOS_FOLDER_UPLOAD_FREE_SPACE_MULTIPLIER = 1.3;
 
 // eslint-disable-next-line @typescript-eslint/no-empty-function
 const noopProgress: ProgressCallback = () => {};
@@ -300,17 +307,7 @@ export const useFolderUpload = ({ uploadAndCreateFileEntry }: { uploadAndCreateF
       throwIfScanCancelled(abortController.signal);
       logger.info(`[useFolderUpload][${uploadId}] Tree: ${tree.files.length} files, ${tree.dirs.length} dirs`);
 
-      // 3. Device space check
-      if (tree.files.length > 0) {
-        const maxFileSize = tree.files.reduce((largestSize, file) => Math.max(largestSize, file.size), 0);
-        const hasDeviceSpace = await fileSystemService.checkAvailableStorage(maxFileSize).catch(() => true);
-        if (!hasDeviceSpace) {
-          dispatch(uiActions.setShowNotEnoughDeviceSpaceModal(true));
-          return;
-        }
-      }
-
-      // 4. Cloud quota check
+      // 3. Cloud quota check
       const totalSize = tree.files.reduce((sum, file) => sum + file.size, 0);
       const isUnlimited = limit >= INFINITE_PLAN;
       if (!isUnlimited && usage + totalSize > limit) {
@@ -318,9 +315,28 @@ export const useFolderUpload = ({ uploadAndCreateFileEntry }: { uploadAndCreateF
         return;
       }
 
-      // 4.1. Per-file size limit: warn upfront and skip oversized files; valid files still upload.
+      // 3.1. Per-file size limit: warn upfront and skip oversized files; valid files still upload.
       const oversizedFiles = filterOversizedFromTree(tree, maxUploadFileSize, dispatch);
       if (oversizedFiles.length > 0 && tree.files.length === 0) return;
+
+      // 4. Device space check
+      if (tree.files.length > 0) {
+        const requiredSpace = getFolderUploadRequiredSpace({
+          fileSizes: tree.files.map((file) => file.size),
+          concurrentUploads: FOLDER_UPLOAD_CONCURRENCY,
+          concurrentMultipartUploads: FOLDER_MULTIPART_UPLOAD_CONCURRENCY,
+          multipartThreshold: MAX_SIZE_FOR_SINGLE_UPLOAD,
+        });
+        const freeSpaceMultiplier =
+          Platform.OS === 'android' ? UPLOAD_FREE_SPACE_MULTIPLIER : IOS_FOLDER_UPLOAD_FREE_SPACE_MULTIPLIER;
+        const hasDeviceSpace = await fileSystemService
+          .checkAvailableStorage(requiredSpace, freeSpaceMultiplier)
+          .catch(() => true);
+        if (!hasDeviceSpace) {
+          dispatch(uiActions.setShowNotEnoughDeviceSpaceModal(true));
+          return;
+        }
+      }
 
       if (!focusedFolder?.uuid) {
         throw new Error('No focused folder UUID');
