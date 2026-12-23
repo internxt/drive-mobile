@@ -27,8 +27,6 @@ export interface UIState {
   isSecurityModalOpen: boolean;
   isEnableTwoFactorModalOpen: boolean;
   isDisableTwoFactorModalOpen: boolean;
-  isPlansModalOpen: boolean;
-  isCancelSubscriptionModalOpen: boolean;
   isSharedLinkOptionsModalOpen: boolean;
   showEmptyFileNotAllowedModal: boolean;
   fileSizeExceededMessage: string | null;
@@ -60,8 +58,6 @@ const initialState: UIState = {
   isSecurityModalOpen: false,
   isEnableTwoFactorModalOpen: false,
   isDisableTwoFactorModalOpen: false,
-  isPlansModalOpen: false,
-  isCancelSubscriptionModalOpen: false,
   isSharedLinkOptionsModalOpen: false,
   showEmptyFileNotAllowedModal: false,
   fileSizeExceededMessage: null,
@@ -133,12 +129,6 @@ export const uiSlice = createSlice({
     },
     setIsDisableTwoFactorModalOpen: (state, action: PayloadAction<boolean>) => {
       state.isDisableTwoFactorModalOpen = action.payload;
-    },
-    setIsPlansModalOpen: (state, action: PayloadAction<boolean>) => {
-      state.isPlansModalOpen = action.payload;
-    },
-    setIsCancelSubscriptionModalOpen: (state, action: PayloadAction<boolean>) => {
-      state.isCancelSubscriptionModalOpen = action.payload;
     },
     setIsSharedLinkOptionsModalOpen: (state, action: PayloadAction<boolean>) => {
       state.isSharedLinkOptionsModalOpen = action.payload;

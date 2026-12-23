@@ -7,7 +7,7 @@ import { clearMailLocalData } from '../../../services/mail/clearMailLocalData';
 import { photosLocalDB } from '../../../services/photos/database/photosLocalDB';
 import { AsyncStorageKey } from '../../../types';
 import { mailActions } from '../mail';
-import authReducer, { authActions, changePasswordThunk, signInThunk, signOutThunk } from './index';
+import authReducer, { authActions, changePasswordThunk, enableTwoFactorThunk, signInThunk, signOutThunk } from './index';
 
 jest.mock('../../../services/mail/clearMailLocalData', () => ({
   clearMailLocalData: jest.fn().mockResolvedValue(undefined),
@@ -34,6 +34,8 @@ jest.mock('../../../services/AuthService', () => ({
     signout: jest.fn().mockResolvedValue(undefined),
     emitLogoutEvent: jest.fn(),
     doChangePassword: jest.fn(),
+    getSecurityDetails: jest.fn(),
+    enable2FA: jest.fn(),
   },
 }));
 jest.mock('src/services/ErrorService', () => ({ __esModule: true, default: { reportError: jest.fn() } }));
@@ -175,5 +177,44 @@ describe('Changing the account password', () => {
 
     expect(store.getState().auth.user?.keys.ecc.privateKey).toBe('the ecc key locked with the old password');
     expect(asyncStorageService.saveItem).not.toHaveBeenCalledWith(AsyncStorageKey.User, expect.anything());
+  });
+});
+
+describe('Enabling two-factor authentication', () => {
+  test('when two-factor authentication is enabled without the password having been entered, then it fails without calling the server', async () => {
+    const store = makeStore();
+
+    const result = await store.dispatch(enableTwoFactorThunk({ backupKey: 'the backup key', code: '123456' }) as never);
+
+    expect((result as { type: string }).type).toBe('auth/enableTwoFactor/rejected');
+    expect(authService.getSecurityDetails).not.toHaveBeenCalled();
+    expect(authService.enable2FA).not.toHaveBeenCalled();
+  });
+
+  test('when the user confirms the code with a password in the session, then the password and the stored salt are sent to enable two-factor authentication', async () => {
+    jest.clearAllMocks();
+    (authService.getSecurityDetails as jest.Mock)
+      .mockResolvedValueOnce({ encryptedSalt: 'the stored salt', tfaEnabled: false })
+      .mockResolvedValueOnce({ encryptedSalt: 'the stored salt', tfaEnabled: true });
+    const store = makeStore();
+    store.dispatch(
+      authActions.setSignInData({
+        token: 'an access token',
+        photosToken: 'a photos token',
+        user: { email: 'someone@example.com' } as unknown as UserSettings,
+      }),
+    );
+    store.dispatch(authActions.setSessionPassword('the session password'));
+
+    const result = await store.dispatch(enableTwoFactorThunk({ backupKey: 'the backup key', code: '123456' }) as never);
+
+    expect((result as { type: string }).type).toBe('auth/enableTwoFactor/fulfilled');
+    expect(authService.enable2FA).toHaveBeenCalledWith(
+      'the stored salt',
+      'the session password',
+      'the backup key',
+      '123456',
+    );
+    expect(store.getState().auth.securityDetails).toEqual({ encryptedSalt: 'the stored salt', tfaEnabled: true });
   });
 });

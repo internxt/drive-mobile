@@ -9,7 +9,6 @@ import {
   FetchFolderContentResponse,
   FetchPaginatedFoldersContent,
   FolderAncestor,
-  FolderMeta,
   ModifiedFolder,
 } from '../../../types/drive/folder';
 import { DriveFileData, FetchPaginatedFilesContent } from '../../../types/drive/file';
@@ -139,7 +138,7 @@ class DriveFolderService {
     return this.sdk.storageV2.checkDuplicatedFolders({
       folderUuid: parentFolderUuid,
       folderNamesList,
-    }) as Promise<CheckDuplicatedFoldersResponse>;
+    });
   }
 
   public async moveFolder({
@@ -150,13 +149,12 @@ class DriveFolderService {
     folderUuid: string;
     destinationFolderUuid: string;
     name?: string;
-  }): Promise<FolderMeta> {
-    const moved = await this.sdk.storageV2.moveFolderByUuid(folderUuid, {
+  }): Promise<void> {
+    await this.sdk.storageV2.moveFolderByUuid(folderUuid, {
       destinationFolder: destinationFolderUuid,
       name,
     });
     void notifyParentChanged(destinationFolderUuid);
-    return moved;
   }
 
   public async updateMetaData(folderUuid: string, newName: string): Promise<void> {

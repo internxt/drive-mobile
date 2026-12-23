@@ -128,7 +128,6 @@ export type SettingsStackParamList = {
   SettingsHome: undefined;
   Account: undefined;
   Storage: undefined;
-  Plan: undefined;
   Security: undefined;
 };
 
