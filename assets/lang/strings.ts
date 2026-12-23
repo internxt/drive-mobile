@@ -1159,6 +1159,7 @@ const translations = {
         title: 'Folder is too large',
         message: 'The selected folder contains more than {0} files. Please select a smaller folder.',
       },
+      folderReadFailed: 'Could not read the folder "{0}". Nothing was uploaded.',
     },
     security: {
       alerts: {
@@ -2370,6 +2371,7 @@ const translations = {
         title: 'La carpeta es demasiado grande',
         message: 'La carpeta seleccionada contiene más de {0} archivos. Por favor, selecciona una carpeta más pequeña.',
       },
+      folderReadFailed: 'No se pudo leer la carpeta "{0}". No se ha subido nada.',
     },
     security: {
       alerts: {

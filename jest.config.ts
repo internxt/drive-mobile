@@ -55,6 +55,7 @@ const config: Config.InitialOptions = {
   moduleNameMapper: {
     '@internxt/rn-crypto': '<rootDir>/__mocks__/@internxt/rn-crypto.ts',
     '.*/modules/network-cache.*': '<rootDir>/__mocks__/network-cache.ts',
+    '.*/modules/saf-tree.*': '<rootDir>/__mocks__/saf-tree.ts',
     'expo-sqlite': '<rootDir>/__mocks__/expo-sqlite.ts',
   },
 };

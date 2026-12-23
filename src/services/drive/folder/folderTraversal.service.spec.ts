@@ -1,19 +1,13 @@
+import { listChildren } from '../../../../modules/saf-tree';
+import { FolderReadError } from './errors';
 import { FolderTooLargeError, folderTraversalService } from './folderTraversal.service';
 
 const mockReadDir = jest.fn();
 const mockAlert = jest.fn();
-const mockReadDirectoryAsync = jest.fn();
-const mockGetInfoAsync = jest.fn();
+const mockListChildren = listChildren as jest.Mock;
 
 jest.mock('@dr.pogodin/react-native-fs', () => ({
   readDir: (...args: unknown[]) => mockReadDir(...args),
-}));
-
-jest.mock('expo-file-system/legacy', () => ({
-  StorageAccessFramework: {
-    readDirectoryAsync: (...args: unknown[]) => mockReadDirectoryAsync(...args),
-  },
-  getInfoAsync: (...args: unknown[]) => mockGetInfoAsync(...args),
 }));
 
 jest.mock('react-native', () => ({
@@ -201,26 +195,23 @@ describe('folderTraversalService.traverseFolder', () => {
 
   describe('when the URI uses the content:// scheme', () => {
     const treeUri = 'content://com.android.externalstorage.documents/tree/primary%3ADownload';
+    const documentUri = (path: string) => `${treeUri}/document/primary%3ADownload%2F${encodeURIComponent(path)}`;
 
-    const safFileUri = (name: string) => `${treeUri}/document/primary%3ADownload%2F${encodeURIComponent(name)}`;
-    const safDirUri = (name: string) => `${treeUri}/document/primary%3ADownload%2F${encodeURIComponent(name)}`;
-    const safNestedUri = (dir: string, name: string) =>
-      `${treeUri}/document/primary%3ADownload%2F${encodeURIComponent(dir)}%2F${encodeURIComponent(name)}`;
-
-    const infoFile = (uri: string, size = 1024) => ({
-      exists: true as const,
+    const safFile = (path: string, size: number | null = 1024) => ({
+      uri: documentUri(path),
+      name: path.split('/').pop() as string,
       isDirectory: false,
       size,
-      uri,
-      modificationTime: 0,
     });
-    const infoDir = (uri: string) => ({ exists: true as const, isDirectory: true, size: 0, uri, modificationTime: 0 });
+    const safDir = (path: string) => ({
+      uri: documentUri(path),
+      name: path.split('/').pop() as string,
+      isDirectory: true,
+      size: null,
+    });
 
     test('when the folder is empty, then it returns empty dirs and files arrays', async () => {
-      mockReadDirectoryAsync.mockImplementation((uri: string) => {
-        if (uri === treeUri) return Promise.resolve([]);
-        return Promise.reject(new Error('Not a directory'));
-      });
+      mockListChildren.mockResolvedValue([]);
 
       const result = await folderTraversalService.traverseFolder(treeUri);
 
@@ -228,83 +219,147 @@ describe('folderTraversalService.traverseFolder', () => {
     });
 
     test('when the folder contains only files, then it returns them with correct relativePath and parentPath', async () => {
-      const uri1 = safFileUri('photo1.jpg');
-      const uri2 = safFileUri('photo2.jpg');
-
-      mockReadDirectoryAsync.mockImplementation((uri: string) => {
-        if (uri === treeUri) return Promise.resolve([uri1, uri2]);
-        return Promise.reject(new Error('Not a directory'));
-      });
-      mockGetInfoAsync.mockImplementation((uri: string) => {
-        if (uri === uri1) return Promise.resolve(infoFile(uri1, 2048));
-        if (uri === uri2) return Promise.resolve(infoFile(uri2, 3072));
-      });
+      const file1 = safFile('photo1.jpg', 2048);
+      const file2 = safFile('photo2.jpg', 3072);
+      mockListChildren.mockResolvedValue([file1, file2]);
 
       const result = await folderTraversalService.traverseFolder(treeUri);
 
       expect(result.dirs).toEqual([]);
       expect(result.files).toEqual([
-        { relativePath: 'photo1.jpg', parentPath: '', name: 'photo1.jpg', isDirectory: false, size: 2048, uri: uri1 },
-        { relativePath: 'photo2.jpg', parentPath: '', name: 'photo2.jpg', isDirectory: false, size: 3072, uri: uri2 },
+        {
+          relativePath: 'photo1.jpg',
+          parentPath: '',
+          name: 'photo1.jpg',
+          isDirectory: false,
+          size: 2048,
+          uri: file1.uri,
+        },
+        {
+          relativePath: 'photo2.jpg',
+          parentPath: '',
+          name: 'photo2.jpg',
+          isDirectory: false,
+          size: 3072,
+          uri: file2.uri,
+        },
       ]);
+      expect(mockListChildren).toHaveBeenCalledTimes(1);
     });
 
     test('when the folder has nested subdirectories, then it traverses all levels in DFS pre-order with correct relativePath and parentPath', async () => {
-      const level1Uri = safDirUri('level1');
-      const deepTxtUri = safNestedUri('level1', 'deep.txt');
-      const rootTxtUri = safFileUri('root.txt');
+      const level1 = safDir('level1');
+      const level2 = safDir('level1/level2');
+      const deepFile = safFile('level1/level2/deep.txt', 300);
+      const level1File = safFile('level1/l1.txt', 200);
+      const rootFile = safFile('root.txt', 100);
 
-      mockReadDirectoryAsync.mockImplementation((uri: string) => {
-        if (uri === treeUri) return Promise.resolve([level1Uri, rootTxtUri]);
-        if (uri === level1Uri) return Promise.resolve([deepTxtUri]);
-        return Promise.reject(new Error('Not a directory'));
-      });
-      mockGetInfoAsync.mockImplementation((uri: string) => {
-        if (uri === level1Uri) return Promise.resolve(infoDir(level1Uri));
-        if (uri === deepTxtUri) return Promise.resolve(infoFile(deepTxtUri, 300));
-        if (uri === rootTxtUri) return Promise.resolve(infoFile(rootTxtUri, 100));
+      mockListChildren.mockImplementation((_tree: string, folder: string) => {
+        if (folder === treeUri) {
+          return Promise.resolve([level1, rootFile]);
+        }
+        if (folder === level1.uri) {
+          return Promise.resolve([level2, level1File]);
+        }
+        if (folder === level2.uri) {
+          return Promise.resolve([deepFile]);
+        }
+        return Promise.resolve([]);
       });
 
       const result = await folderTraversalService.traverseFolder(treeUri);
 
       expect(result.dirs).toEqual([
-        { relativePath: 'level1', parentPath: '', name: 'level1', isDirectory: true, size: 0, uri: level1Uri },
+        { relativePath: 'level1', parentPath: '', name: 'level1', isDirectory: true, size: 0, uri: level1.uri },
+        {
+          relativePath: 'level1/level2',
+          parentPath: 'level1',
+          name: 'level2',
+          isDirectory: true,
+          size: 0,
+          uri: level2.uri,
+        },
       ]);
       expect(result.files).toEqual([
         {
-          relativePath: 'level1/deep.txt',
-          parentPath: 'level1',
+          relativePath: 'level1/level2/deep.txt',
+          parentPath: 'level1/level2',
           name: 'deep.txt',
           isDirectory: false,
           size: 300,
-          uri: deepTxtUri,
+          uri: deepFile.uri,
         },
-        { relativePath: 'root.txt', parentPath: '', name: 'root.txt', isDirectory: false, size: 100, uri: rootTxtUri },
+        {
+          relativePath: 'level1/l1.txt',
+          parentPath: 'level1',
+          name: 'l1.txt',
+          isDirectory: false,
+          size: 200,
+          uri: level1File.uri,
+        },
+        {
+          relativePath: 'root.txt',
+          parentPath: '',
+          name: 'root.txt',
+          isDirectory: false,
+          size: 100,
+          uri: rootFile.uri,
+        },
       ]);
+      expect(mockListChildren).toHaveBeenNthCalledWith(1, treeUri, treeUri);
+      expect(mockListChildren).toHaveBeenNthCalledWith(2, treeUri, level1.uri);
+      expect(mockListChildren).toHaveBeenNthCalledWith(3, treeUri, level2.uri);
     });
 
-    test('when the document URI contains percent-encoded characters in the name, then it decodes them correctly', async () => {
-      const uri = safFileUri('my file.txt');
-
-      mockReadDirectoryAsync.mockImplementation((calledUri: string) => {
-        if (calledUri === treeUri) return Promise.resolve([uri]);
-        return Promise.reject(new Error('Not a directory'));
-      });
-      mockGetInfoAsync.mockResolvedValue(infoFile(uri, 512));
+    test('when the provider reports no size for a file, then it is recorded as zero bytes', async () => {
+      mockListChildren.mockResolvedValue([safFile('virtual.gdoc', null)]);
 
       const result = await folderTraversalService.traverseFolder(treeUri);
 
-      expect(result.files[0].name).toBe('my file.txt');
-      expect(result.files[0].relativePath).toBe('my file.txt');
+      expect(result.files[0].size).toBe(0);
+    });
+
+    test('when listing a folder fails, then the scan fails with that error', async () => {
+      const listError = new Error('Provider unavailable');
+      mockListChildren.mockRejectedValue(listError);
+
+      await expect(folderTraversalService.traverseFolder(treeUri)).rejects.toMatchObject({
+        name: 'FolderReadError',
+        cause: listError,
+      });
+    });
+
+    test('when the chosen folder cannot be read, then the error points at the chosen folder itself', async () => {
+      mockListChildren.mockRejectedValue(new Error('Provider unavailable'));
+
+      const scan = folderTraversalService.traverseFolder(treeUri);
+
+      await expect(scan).rejects.toBeInstanceOf(FolderReadError);
+      await expect(scan).rejects.toMatchObject({ folderPath: '' });
+    });
+
+    test('when a folder two levels deep cannot be read, then the error reports its full path', async () => {
+      const outer = safDir('outer');
+      const inner = safDir('outer/inner');
+      const listError = new Error('Provider unavailable');
+      mockListChildren.mockImplementation((_tree: string, folder: string) => {
+        if (folder === treeUri) {
+          return Promise.resolve([outer]);
+        }
+        if (folder === outer.uri) {
+          return Promise.resolve([inner]);
+        }
+        return Promise.reject(listError);
+      });
+
+      await expect(folderTraversalService.traverseFolder(treeUri)).rejects.toMatchObject({
+        folderPath: 'outer/inner',
+        cause: listError,
+      });
     });
 
     test('when the folder contains more than 3000 files, then it throws FolderTooLargeError and shows an alert', async () => {
-      const uris = Array.from({ length: 3001 }, (_, i) => safFileUri(`file${i}.txt`));
-      mockReadDirectoryAsync.mockImplementation((uri: string) => {
-        if (uri === treeUri) return Promise.resolve(uris);
-        return Promise.reject(new Error('Not a directory'));
-      });
-      mockGetInfoAsync.mockImplementation((uri: string) => Promise.resolve(infoFile(uri)));
+      mockListChildren.mockResolvedValue(Array.from({ length: 3001 }, (_, i) => safFile(`file${i}.txt`)));
 
       await expect(folderTraversalService.traverseFolder(treeUri)).rejects.toBeInstanceOf(FolderTooLargeError);
       expect(mockAlert).toHaveBeenCalledWith(
@@ -314,12 +369,7 @@ describe('folderTraversalService.traverseFolder', () => {
     });
 
     test('when the folder contains exactly 3000 files, then it resolves without throwing', async () => {
-      const uris = Array.from({ length: 3000 }, (_, i) => safFileUri(`file${i}.txt`));
-      mockReadDirectoryAsync.mockImplementation((uri: string) => {
-        if (uri === treeUri) return Promise.resolve(uris);
-        return Promise.reject(new Error('Not a directory'));
-      });
-      mockGetInfoAsync.mockImplementation((uri: string) => Promise.resolve(infoFile(uri)));
+      mockListChildren.mockResolvedValue(Array.from({ length: 3000 }, (_, i) => safFile(`file${i}.txt`)));
 
       const result = await folderTraversalService.traverseFolder(treeUri);
 
@@ -328,147 +378,69 @@ describe('folderTraversalService.traverseFolder', () => {
       expect(mockAlert).not.toHaveBeenCalled();
     });
 
-    test('when getInfoAsync rejects (throws), then it falls back gracefully and still processes the item', async () => {
-      const uri = safFileUri('photo.jpg');
-
-      mockReadDirectoryAsync.mockImplementation((calledUri: string) => {
-        if (calledUri === treeUri) return Promise.resolve([uri]);
-        return Promise.reject(new Error('Not a directory'));
-      });
-      mockGetInfoAsync.mockRejectedValue(new Error('Function not implemented'));
-
-      const result = await folderTraversalService.traverseFolder(treeUri);
-
-      expect(result.files).toHaveLength(1);
-      expect(result.files[0].name).toBe('photo.jpg');
-      expect(result.files[0].size).toBe(0);
-    });
-
-    describe('SAF volume prefix stripping', () => {
-      test('when info.name returns a volume-prefixed name (patch inactive), then it strips the prefix', async () => {
-        const uri = safFileUri('IMG_20260417.jpeg');
-
-        mockReadDirectoryAsync.mockImplementation((calledUri: string) => {
-          if (calledUri === treeUri) return Promise.resolve([uri]);
-          return Promise.reject(new Error('Not a directory'));
-        });
-        // Simulates the expo-file-system patch being inactive: info.name carries the SAF prefix
-        mockGetInfoAsync.mockResolvedValue({ ...infoFile(uri, 512), name: 'primary:IMG_20260417.jpeg' });
-
-        const result = await folderTraversalService.traverseFolder(treeUri);
-
-        expect(result.files[0].name).toBe('IMG_20260417.jpeg');
-        expect(result.files[0].relativePath).toBe('IMG_20260417.jpeg');
-      });
-
-      test('when the URI encodes a root-level name without a slash, then it strips the volume prefix from the document segment', async () => {
-        // URI like: .../document/primary%3ADCIM (no slash after the prefix)
-        const uri = `${treeUri}/document/primary%3ADCIM`;
-
-        mockReadDirectoryAsync.mockImplementation((calledUri: string) => {
-          if (calledUri === treeUri) return Promise.resolve([uri]);
-          return Promise.reject(new Error('Not a directory'));
-        });
-        mockGetInfoAsync.mockResolvedValue({ ...infoFile(uri, 100), name: undefined });
-
-        const result = await folderTraversalService.traverseFolder(treeUri);
-
-        expect(result.files[0].name).toBe('DCIM');
-      });
-
-      test('when a folder name legitimately contains a colon not matching the whitelist, then it is preserved', async () => {
-        const uri = safFileUri('notes: draft.txt');
-
-        mockReadDirectoryAsync.mockImplementation((calledUri: string) => {
-          if (calledUri === treeUri) return Promise.resolve([uri]);
-          return Promise.reject(new Error('Not a directory'));
-        });
-        mockGetInfoAsync.mockResolvedValue({ ...infoFile(uri, 200), name: 'notes: draft.txt' });
-
-        const result = await folderTraversalService.traverseFolder(treeUri);
-
-        expect(result.files[0].name).toBe('notes: draft.txt');
-      });
-
-      test('when the URI uses a short SD-card UUID prefix, then it strips the prefix', async () => {
-        // SD card URIs use a short hex UUID like "1A2B-3C4D"
-        const sdUri =
-          'content://com.android.externalstorage.documents/tree/1A2B-3C4D%3APictures/document/1A2B-3C4D%3APictures%2Ffoo.jpg';
-
-        mockReadDirectoryAsync.mockImplementation((calledUri: string) => {
-          if (calledUri === treeUri) return Promise.resolve([sdUri]);
-          return Promise.reject(new Error('Not a directory'));
-        });
-        mockGetInfoAsync.mockResolvedValue({ ...infoFile(sdUri, 300), name: undefined });
-
-        const result = await folderTraversalService.traverseFolder(treeUri);
-
-        expect(result.files[0].name).toBe('foo.jpg');
-      });
-    });
-
     describe('Cancellation via AbortSignal', () => {
       test('when the signal is aborted before traversal starts, then it throws an AbortError immediately', async () => {
         const controller = new AbortController();
         controller.abort();
-
-        mockReadDirectoryAsync.mockResolvedValue([safFileUri('file.txt')]);
-        mockGetInfoAsync.mockResolvedValue(infoFile(safFileUri('file.txt')));
+        mockListChildren.mockResolvedValue([safFile('file.txt')]);
 
         await expect(folderTraversalService.traverseFolder(treeUri, controller.signal)).rejects.toMatchObject({
           name: 'AbortError',
         });
+        expect(mockListChildren).not.toHaveBeenCalled();
       });
 
-      test('when the signal is aborted mid-traversal, then it stops processing remaining items', async () => {
+      test('when the signal is aborted mid-traversal, then it stops processing remaining folders', async () => {
         const controller = new AbortController();
-        const uri1 = safFileUri('file1.txt');
-        const uri2 = safFileUri('file2.txt');
-
-        mockReadDirectoryAsync.mockImplementation((uri: string) => {
-          if (uri === treeUri) return Promise.resolve([uri1, uri2]);
-          return Promise.reject(new Error('Not a directory'));
-        });
-        mockGetInfoAsync.mockImplementation((uri: string) => {
-          if (uri === uri1) {
-            controller.abort();
-            return Promise.resolve(infoFile(uri1, 100));
+        const firstDir = safDir('first');
+        const secondDir = safDir('second');
+        mockListChildren.mockImplementation((_tree: string, folder: string) => {
+          if (folder === treeUri) {
+            return Promise.resolve([firstDir, secondDir]);
           }
-          return Promise.resolve(infoFile(uri, 200));
+          controller.abort();
+          return Promise.resolve([]);
         });
 
         await expect(folderTraversalService.traverseFolder(treeUri, controller.signal)).rejects.toMatchObject({
           name: 'AbortError',
         });
-        // uri2 was never processed because abort was detected at the start of the second iteration
-        expect(mockGetInfoAsync).toHaveBeenCalledTimes(1);
+        expect(mockListChildren).toHaveBeenCalledTimes(2);
+      });
+
+      test('when the user cancels while an empty folder is being read, then the scan stops as cancelled', async () => {
+        const controller = new AbortController();
+        let finishReading: (children: unknown[]) => void = () => undefined;
+        mockListChildren.mockReturnValue(
+          new Promise((resolve) => {
+            finishReading = resolve;
+          }),
+        );
+
+        const scan = folderTraversalService.traverseFolder(treeUri, controller.signal);
+        controller.abort();
+        finishReading([]);
+
+        await expect(scan).rejects.toMatchObject({ name: 'AbortError' });
       });
     });
+  });
 
-    describe('SAF directory detection via readDirectoryAsync', () => {
-      test('when getInfoAsync returns exists:false but readDirectoryAsync succeeds, then the item is treated as a directory', async () => {
-        const subDirUri = safDirUri('SubFolder');
-        const fileUri = safNestedUri('SubFolder', 'file.txt');
+  describe('when a folder on iOS cannot be read', () => {
+    test('when a subfolder cannot be read, then the error reports its path inside the chosen folder', async () => {
+      const root = '/var/mobile/Root';
+      const listError = new Error('Permission denied');
+      mockReadDir.mockImplementation((path: string) => {
+        if (path === root) {
+          return Promise.resolve([mockDir('outer', `${root}/outer`)]);
+        }
+        return Promise.reject(listError);
+      });
 
-        mockReadDirectoryAsync.mockImplementation((uri: string) => {
-          if (uri === treeUri) return Promise.resolve([subDirUri]);
-          if (uri === subDirUri) return Promise.resolve([fileUri]);
-          return Promise.reject(new Error('Not a directory'));
-        });
-        mockGetInfoAsync.mockImplementation((uri: string) => {
-          // Patch inactive: getInfoAsync claims the dir doesn't exist
-          if (uri === subDirUri) return Promise.resolve({ exists: false });
-          if (uri === fileUri) return Promise.resolve(infoFile(fileUri, 512));
-        });
-
-        const result = await folderTraversalService.traverseFolder(treeUri);
-
-        expect(result.dirs).toHaveLength(1);
-        expect(result.dirs[0].name).toBe('SubFolder');
-        expect(result.dirs[0].isDirectory).toBe(true);
-        expect(result.files).toHaveLength(1);
-        expect(result.files[0].name).toBe('file.txt');
-        expect(result.files[0].relativePath).toBe('SubFolder/file.txt');
+      await expect(folderTraversalService.traverseFolder(`file://${root}`)).rejects.toMatchObject({
+        name: 'FolderReadError',
+        folderPath: 'outer',
+        cause: listError,
       });
     });
   });
