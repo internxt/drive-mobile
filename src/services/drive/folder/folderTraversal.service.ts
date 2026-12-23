@@ -1,6 +1,7 @@
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import { listChildren } from '../../../../modules/saf-tree';
 import { FolderTree, FolderTreeNode } from '../../../types/drive/folderUpload';
+import { FolderReadError } from './errors';
 
 type TraverseContext = {
   dirPath: string;
@@ -27,7 +28,9 @@ const traverseFileUri = async ({
 }: TraverseContext): Promise<number> => {
   throwIfScanCancelled(signal);
 
-  const items = await RNFS.readDir(dirPath);
+  const items = await RNFS.readDir(dirPath).catch((error: unknown) => {
+    throw new FolderReadError(dirPath.slice(rootPath.length + 1), error);
+  });
   throwIfScanCancelled(signal);
 
   for (const item of items) {
@@ -61,7 +64,8 @@ const traverseFileUri = async ({
 /**
  * Traverses a SAF folder recursively with one provider query per folder.
  *
- * Checks signal.aborted before each query and each item so cancellation takes effect within one loop tick.
+ * Checks signal.aborted before and after each query and before each item so
+ * cancellation takes effect within one loop tick.
  */
 const traverseSafChildren = async (
   treeUri: string,
@@ -74,7 +78,10 @@ const traverseSafChildren = async (
 ): Promise<number> => {
   throwIfScanCancelled(signal);
 
-  const children = await listChildren(treeUri, folderUri);
+  const children = await listChildren(treeUri, folderUri).catch((error: unknown) => {
+    throw new FolderReadError(currentRelativePath, error);
+  });
+  throwIfScanCancelled(signal);
 
   for (const child of children) {
     throwIfScanCancelled(signal);
@@ -111,6 +118,7 @@ const traverseSafChildren = async (
  * @param uri - The folder URI to traverse
  * @param onFilesFound - Called after each folder is read with the total number of files found so far
  * @returns An object with all discovered dirs and files as {@link FolderTreeNode} entries.
+ * @throws {FolderReadError} When the folder or one of its subfolders cannot be listed.
  * @throws {Error} When the URI scheme is not supported.
  */
 const traverseFolder = async (

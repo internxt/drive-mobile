@@ -1,4 +1,5 @@
 import { listChildren } from '../../../../modules/saf-tree';
+import { FolderReadError } from './errors';
 import { folderTraversalService } from './folderTraversal.service';
 
 const mockReadDir = jest.fn();
@@ -335,7 +336,39 @@ describe('folderTraversalService.traverseFolder', () => {
       const listError = new Error('Provider unavailable');
       mockListChildren.mockRejectedValue(listError);
 
-      await expect(folderTraversalService.traverseFolder(treeUri)).rejects.toBe(listError);
+      await expect(folderTraversalService.traverseFolder(treeUri)).rejects.toMatchObject({
+        name: 'FolderReadError',
+        cause: listError,
+      });
+    });
+
+    test('when the chosen folder cannot be read, then the error points at the chosen folder itself', async () => {
+      mockListChildren.mockRejectedValue(new Error('Provider unavailable'));
+
+      const scan = folderTraversalService.traverseFolder(treeUri);
+
+      await expect(scan).rejects.toBeInstanceOf(FolderReadError);
+      await expect(scan).rejects.toMatchObject({ folderPath: '' });
+    });
+
+    test('when a folder two levels deep cannot be read, then the error reports its full path', async () => {
+      const outer = safDir('outer');
+      const inner = safDir('outer/inner');
+      const listError = new Error('Provider unavailable');
+      mockListChildren.mockImplementation((_tree: string, folder: string) => {
+        if (folder === treeUri) {
+          return Promise.resolve([outer]);
+        }
+        if (folder === outer.uri) {
+          return Promise.resolve([inner]);
+        }
+        return Promise.reject(listError);
+      });
+
+      await expect(folderTraversalService.traverseFolder(treeUri)).rejects.toMatchObject({
+        folderPath: 'outer/inner',
+        cause: listError,
+      });
     });
 
     test('when a folder contains more than 3000 files, then all of them are scanned', async () => {
@@ -389,6 +422,41 @@ describe('folderTraversalService.traverseFolder', () => {
           name: 'AbortError',
         });
         expect(mockListChildren).toHaveBeenCalledTimes(2);
+      });
+
+      test('when the user cancels while an empty folder is being read, then the scan stops as cancelled', async () => {
+        const controller = new AbortController();
+        let finishReading: (children: unknown[]) => void = () => undefined;
+        mockListChildren.mockReturnValue(
+          new Promise((resolve) => {
+            finishReading = resolve;
+          }),
+        );
+
+        const scan = folderTraversalService.traverseFolder(treeUri, controller.signal);
+        controller.abort();
+        finishReading([]);
+
+        await expect(scan).rejects.toMatchObject({ name: 'AbortError' });
+      });
+    });
+  });
+
+  describe('when a folder on iOS cannot be read', () => {
+    test('when a subfolder cannot be read, then the error reports its path inside the chosen folder', async () => {
+      const root = '/var/mobile/Root';
+      const listError = new Error('Permission denied');
+      mockReadDir.mockImplementation((path: string) => {
+        if (path === root) {
+          return Promise.resolve([mockDir('outer', `${root}/outer`)]);
+        }
+        return Promise.reject(listError);
+      });
+
+      await expect(folderTraversalService.traverseFolder(`file://${root}`)).rejects.toMatchObject({
+        name: 'FolderReadError',
+        folderPath: 'outer',
+        cause: listError,
       });
     });
   });
