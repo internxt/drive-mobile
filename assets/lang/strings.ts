@@ -330,6 +330,8 @@ const translations = {
         encrypting: 'Encrypting',
         scanningFolder: 'Scanning folder...',
         scanningFolderShort: 'Scanning...',
+        scanningFolderWithCount: 'Scanning folder... {0} files',
+        scannedFileCount: '{0} files',
         decrypting: 'Decrypting',
         downloadingPercent: 'Downloading... {0}%',
         decryptingPercent: 'Decrypting... {0}%',
@@ -1155,10 +1157,6 @@ const translations = {
       rateLimitUpload: "Your upload couldn't be completed right now. Please wait a moment and try again.",
       rateLimitDownload: "Your download couldn't be completed right now. Please wait a moment and try again.",
       rateLimitContent: "Content couldn't be loaded right now. Please wait a moment and try again.",
-      folderTooLarge: {
-        title: 'Folder is too large',
-        message: 'The selected folder contains more than {0} files. Please select a smaller folder.',
-      },
       folderReadFailed: 'Could not read the folder "{0}". Nothing was uploaded.',
     },
     security: {
@@ -1535,6 +1533,8 @@ const translations = {
         encrypting: 'Encriptando',
         scanningFolder: 'Escaneando carpeta...',
         scanningFolderShort: 'Escaneando...',
+        scanningFolderWithCount: 'Escaneando carpeta... {0} archivos',
+        scannedFileCount: '{0} archivos',
         decrypting: 'Desencriptando',
         downloadingPercent: 'Descargando... {0}%',
         decryptingPercent: 'Desencriptando... {0}%',
@@ -2367,10 +2367,6 @@ const translations = {
         'No se ha podido completar la descarga en este momento. Por favor, espera un momento e inténtalo de nuevo.',
       rateLimitContent:
         'No se ha podido cargar el contenido en este momento. Por favor, espera un momento e inténtalo de nuevo.',
-      folderTooLarge: {
-        title: 'La carpeta es demasiado grande',
-        message: 'La carpeta seleccionada contiene más de {0} archivos. Por favor, selecciona una carpeta más pequeña.',
-      },
       folderReadFailed: 'No se pudo leer la carpeta "{0}". No se ha subido nada.',
     },
     security: {

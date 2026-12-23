@@ -114,7 +114,9 @@ function DriveGridModeItemComp(props: DriveItemProps): JSX.Element {
             style={{ backgroundColor: getColor('text-primary') }}
           >
             <AppText className="text-xs" style={{ color: getColor('text-white') }}>
-              {strings.screens.drive.scanningFolderShort}
+              {props.scannedFileCount
+                ? strings.formatString(strings.screens.drive.scannedFileCount, props.scannedFileCount.toLocaleString())
+                : strings.screens.drive.scanningFolderShort}
             </AppText>
             <View className="ml-1">
               <XCircleIcon weight="bold" color={getColor('text-white')} size={14} />

@@ -29,7 +29,7 @@ const CHECKBOX_SLOT_WIDTH = CHECKBOX_LEFT + SQUARE_CHECKBOX_SIZE + CHECKBOX_RIGH
 
 type DriveListModeItemContentProps = Pick<
   DriveItemProps,
-  'type' | 'data' | 'status' | 'progress' | 'subtitle' | 'folderUploadProgress'
+  'type' | 'data' | 'status' | 'progress' | 'subtitle' | 'folderUploadProgress' | 'scannedFileCount'
 >;
 
 const DriveListModeItemContent = memo((props: DriveListModeItemContentProps): JSX.Element => {
@@ -58,7 +58,12 @@ const DriveListModeItemContent = memo((props: DriveListModeItemContentProps): JS
     if (isFolderScanning) {
       return (
         <AppText className="text-xs" style={{ color: getColor('text-primary') }}>
-          {strings.screens.drive.scanningFolder}
+          {props.scannedFileCount
+            ? strings.formatString(
+                strings.screens.drive.scanningFolderWithCount,
+                props.scannedFileCount.toLocaleString(),
+              )
+            : strings.screens.drive.scanningFolder}
         </AppText>
       );
     }
@@ -275,6 +280,7 @@ export const DriveListModeItem = (props: DriveItemProps): JSX.Element => {
             progress={props.progress}
             subtitle={props.subtitle}
             folderUploadProgress={props.folderUploadProgress}
+            scannedFileCount={props.scannedFileCount}
           />
         </Animated.View>
         {renderOptionsButton()}

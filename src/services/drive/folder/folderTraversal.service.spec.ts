@@ -1,34 +1,12 @@
 import { listChildren } from '../../../../modules/saf-tree';
 import { FolderReadError } from './errors';
-import { FolderTooLargeError, folderTraversalService } from './folderTraversal.service';
+import { folderTraversalService } from './folderTraversal.service';
 
 const mockReadDir = jest.fn();
-const mockAlert = jest.fn();
 const mockListChildren = listChildren as jest.Mock;
 
 jest.mock('@dr.pogodin/react-native-fs', () => ({
   readDir: (...args: unknown[]) => mockReadDir(...args),
-}));
-
-jest.mock('react-native', () => ({
-  Alert: { alert: (...args: unknown[]) => mockAlert(...args) },
-}));
-
-jest.mock('../../../../assets/lang/strings', () => ({
-  __esModule: true,
-  default: {
-    errors: {
-      folderTooLarge: {
-        title: 'Folder is too large',
-        message: 'The selected folder contains more than {0} files. Please select a smaller folder.',
-      },
-    },
-    formatString: (template: string, ...args: (string | number)[]) =>
-      template.replaceAll(/{(\d+)}/g, (match, index) => {
-        const argIndex = Number.parseInt(index, 10);
-        return args[argIndex] === undefined ? match : String(args[argIndex]);
-      }),
-  },
 }));
 
 const mockFile = (name: string, path: string, size = 1024) => ({
@@ -158,28 +136,32 @@ describe('folderTraversalService.traverseFolder', () => {
       ]);
     });
 
-    test('when the folder contains more than 3000 files, then it throws FolderTooLargeError and shows an alert', async () => {
+    test('when a folder contains more than 3000 files, then all of them are scanned', async () => {
       const files = Array.from({ length: 3001 }, (_, i) => mockFile(`file${i}.txt`, `/var/mobile/Big/file${i}.txt`));
-      mockReadDir.mockResolvedValue(files);
-
-      await expect(folderTraversalService.traverseFolder('file:///var/mobile/Big')).rejects.toBeInstanceOf(
-        FolderTooLargeError,
-      );
-      expect(mockAlert).toHaveBeenCalledWith(
-        'Folder is too large',
-        `The selected folder contains more than ${(3000).toLocaleString()} files. Please select a smaller folder.`,
-      );
-    });
-
-    test('when the folder contains exactly 3000 files, then it resolves without throwing', async () => {
-      const files = Array.from({ length: 3000 }, (_, i) => mockFile(`file${i}.txt`, `/var/mobile/Big/file${i}.txt`));
       mockReadDir.mockResolvedValue(files);
 
       const result = await folderTraversalService.traverseFolder('file:///var/mobile/Big');
 
-      expect(result.files).toHaveLength(3000);
-      expect(result.dirs).toHaveLength(0);
-      expect(mockAlert).not.toHaveBeenCalled();
+      expect(result.files).toHaveLength(3001);
+    });
+
+    test('when files are found in nested folders, then the running total is reported after each folder is read', async () => {
+      const root = '/var/mobile/Docs';
+      const onFilesFound = jest.fn();
+      mockReadDir.mockImplementation(async (path: string) => {
+        if (path === root) {
+          return [
+            mockFile('a.txt', `${root}/a.txt`),
+            mockDir('sub', `${root}/sub`),
+            mockFile('b.txt', `${root}/b.txt`),
+          ];
+        }
+        return [mockFile('c.txt', `${root}/sub/c.txt`), mockFile('d.txt', `${root}/sub/d.txt`)];
+      });
+
+      await folderTraversalService.traverseFolder(`file://${root}`, undefined, onFilesFound);
+
+      expect(onFilesFound.mock.calls.map(([fileCount]) => fileCount)).toEqual([3, 4]);
     });
 
     test('when the root path contains percent-encoded characters, then it decodes them before reading', async () => {
@@ -190,6 +172,37 @@ describe('folderTraversalService.traverseFolder', () => {
       expect(result.files[0].relativePath).toBe('a.txt');
       expect(result.files[0].parentPath).toBe('');
       expect(result.files[0].uri).toBe('file:///var/mobile/My Folder/a.txt');
+    });
+
+    test('when the scan of a device folder is cancelled, then it stops with a cancellation error', async () => {
+      const controller = new AbortController();
+      controller.abort();
+      mockReadDir.mockResolvedValue([]);
+
+      await expect(
+        folderTraversalService.traverseFolder('file:///var/mobile/docs', controller.signal),
+      ).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      expect(mockReadDir).not.toHaveBeenCalled();
+    });
+
+    test('when the scan is cancelled while a device folder is being read, then the scan stops without reporting its files', async () => {
+      const controller = new AbortController();
+      const onFilesFound = jest.fn();
+      let resolveReadDir: (entries: unknown[]) => void = () => undefined;
+      mockReadDir.mockReturnValue(
+        new Promise((resolve) => {
+          resolveReadDir = resolve;
+        }),
+      );
+
+      const scan = folderTraversalService.traverseFolder('file:///some/root', controller.signal, onFilesFound);
+      controller.abort();
+      resolveReadDir([mockFile('a.txt', '/some/root/a.txt')]);
+
+      await expect(scan).rejects.toMatchObject({ name: 'AbortError' });
+      expect(onFilesFound).not.toHaveBeenCalled();
     });
   });
 
@@ -358,24 +371,27 @@ describe('folderTraversalService.traverseFolder', () => {
       });
     });
 
-    test('when the folder contains more than 3000 files, then it throws FolderTooLargeError and shows an alert', async () => {
+    test('when a folder contains more than 3000 files, then all of them are scanned', async () => {
       mockListChildren.mockResolvedValue(Array.from({ length: 3001 }, (_, i) => safFile(`file${i}.txt`)));
-
-      await expect(folderTraversalService.traverseFolder(treeUri)).rejects.toBeInstanceOf(FolderTooLargeError);
-      expect(mockAlert).toHaveBeenCalledWith(
-        'Folder is too large',
-        `The selected folder contains more than ${(3000).toLocaleString()} files. Please select a smaller folder.`,
-      );
-    });
-
-    test('when the folder contains exactly 3000 files, then it resolves without throwing', async () => {
-      mockListChildren.mockResolvedValue(Array.from({ length: 3000 }, (_, i) => safFile(`file${i}.txt`)));
 
       const result = await folderTraversalService.traverseFolder(treeUri);
 
-      expect(result.files).toHaveLength(3000);
-      expect(result.dirs).toHaveLength(0);
-      expect(mockAlert).not.toHaveBeenCalled();
+      expect(result.files).toHaveLength(3001);
+    });
+
+    test('when files are found in nested folders, then the running total is reported after each folder is listed', async () => {
+      const subfolder = safDir('sub');
+      const onFilesFound = jest.fn();
+      mockListChildren.mockImplementation(async (_treeUri: string, folderUri: string) => {
+        if (folderUri === subfolder.uri) {
+          return [safFile('sub/c.txt'), safFile('sub/d.txt')];
+        }
+        return [safFile('a.txt'), subfolder, safFile('b.txt')];
+      });
+
+      await folderTraversalService.traverseFolder(treeUri, undefined, onFilesFound);
+
+      expect(onFilesFound.mock.calls.map(([fileCount]) => fileCount)).toEqual([3, 4]);
     });
 
     describe('Cancellation via AbortSignal', () => {
