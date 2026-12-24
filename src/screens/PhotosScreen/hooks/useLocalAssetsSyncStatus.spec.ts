@@ -11,7 +11,7 @@ jest.mock('src/services/photos/database/photosLocalDB', () => ({
   photosLocalDB: {
     init: jest.fn().mockResolvedValue(undefined),
     getSyncedEntries: jest.fn(),
-    getIncompleteBurstAssets: jest.fn(),
+    getIncompleteBurstIds: jest.fn(),
   },
 }));
 
@@ -41,7 +41,7 @@ beforeEach(() => {
   jest.clearAllTimers();
   storeState.sessionUploadedAssets = 0;
   mockPhotosLocalDB.getSyncedEntries.mockResolvedValue(new Map());
-  mockPhotosLocalDB.getIncompleteBurstAssets.mockResolvedValue([]);
+  mockPhotosLocalDB.getIncompleteBurstIds.mockResolvedValue([]);
   mockUseAppSelector.mockImplementation((selector: (s: { photos: typeof storeState }) => unknown) =>
     selector({ photos: storeState }),
   );

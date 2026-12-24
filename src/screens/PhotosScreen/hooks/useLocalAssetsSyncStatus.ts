@@ -50,8 +50,7 @@ export const useLocalAssetsSyncStatus = (assetIds: string[]): LocalAssetsSyncSta
     setSyncedIds((prev) => (areSetsEqual(prev, synced) ? prev : synced));
     setCloudDeletedIds((prev) => (areSetsEqual(prev, cloudDeleted) ? prev : cloudDeleted));
 
-    const incompleteBursts = await photosLocalDB.getIncompleteBurstAssets();
-    const incompleteBurstIds = new Set(incompleteBursts.map((burst) => burst.assetId));
+    const incompleteBurstIds = new Set(await photosLocalDB.getIncompleteBurstIds());
     setIncompleteUploadBurstIdSet((prev) => (areSetsEqual(prev, incompleteBurstIds) ? prev : incompleteBurstIds));
   }, [assetIds]);
 

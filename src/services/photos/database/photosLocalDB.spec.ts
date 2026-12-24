@@ -37,6 +37,7 @@ describe('photosLocalDB', () => {
     'bucket',
     'folder_uuid',
     'paired_video_attempt_count',
+    'upload_block_reason',
   ];
   const PHOTO_MONTH_SYNC_ADDED_COLUMNS = ['last_server_updated_at', 'last_delta_check_at', 'last_full_sync_at'];
   // 12 create table/index statements.
@@ -72,7 +73,7 @@ describe('photosLocalDB', () => {
 
     const statements = getExecutedStatements();
     expect(statements.some((s) => s.includes('ALTER TABLE'))).toBe(false);
-    expect(statements).toContain('PRAGMA user_version = 3;');
+    expect(statements).toContain('PRAGMA user_version = 4;');
     expect(mockSqlite.executeSql).toHaveBeenCalledTimes(CREATE_STATEMENT_COUNT + 1);
   });
 
@@ -88,14 +89,15 @@ describe('photosLocalDB', () => {
     expect(alterStatements).toEqual([
       'ALTER TABLE asset_sync ADD COLUMN folder_uuid TEXT;',
       'ALTER TABLE asset_sync ADD COLUMN paired_video_attempt_count INTEGER NOT NULL DEFAULT 0;',
+      'ALTER TABLE asset_sync ADD COLUMN upload_block_reason TEXT;',
       'ALTER TABLE photo_month_sync ADD COLUMN last_delta_check_at INTEGER;',
       'ALTER TABLE photo_month_sync ADD COLUMN last_full_sync_at INTEGER;',
     ]);
-    expect(getExecutedStatements()).toContain('PRAGMA user_version = 3;');
+    expect(getExecutedStatements()).toContain('PRAGMA user_version = 4;');
   });
 
   test('when the database is already at the current schema version, then no migration runs', async () => {
-    mockSqlite.getFirstAsync.mockResolvedValueOnce({ user_version: 3 });
+    mockSqlite.getFirstAsync.mockResolvedValueOnce({ user_version: 4 });
 
     await photosLocalDB.init();
 
@@ -118,7 +120,7 @@ describe('photosLocalDB', () => {
     expect(alterStatements).toEqual([
       'ALTER TABLE asset_sync ADD COLUMN paired_video_attempt_count INTEGER NOT NULL DEFAULT 0;',
     ]);
-    expect(getExecutedStatements()).toContain('PRAGMA user_version = 3;');
+    expect(getExecutedStatements()).toContain('PRAGMA user_version = 4;');
   });
 
   test('when the database is initialized a second time, then no database calls are made', async () => {

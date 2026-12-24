@@ -7,7 +7,7 @@ import photoMonthSyncTable from './tables/photo_month_sync';
 
 const DB_NAME = 'photos_sync.db';
 // Bump when a migration is added to migrateSchema.
-const PHOTOS_DB_SCHEMA_VERSION = 3;
+const PHOTOS_DB_SCHEMA_VERSION = 4;
 
 export type LivePhotoRole = 'photo' | 'paired_video';
 // BURST:
@@ -77,6 +77,7 @@ interface CloudAssetRow {
 
 export type AssetSyncStatus = 'pending' | 'pending_edit' | 'synced' | 'error' | 'deleted' | 'cloud_deleted';
 export type PairedVideoStatus = 'synced' | 'error' | 'outdated';
+export type UploadBlockReason = 'icloud_only';
 
 export interface AssetSyncEntry {
   assetId: string;
@@ -468,7 +469,10 @@ class PhotosLocalDB {
    * Runs `ALTER TABLE … ADD COLUMN` for each column the table doesn't have yet.
    */
   private async addMissingColumns(tableName: string, columns: { name: string; type: string }[]): Promise<void> {
-    const existingColumns = await sqliteService.getAllAsync<{ name: string }>(DB_NAME, `PRAGMA table_info(${tableName});`);
+    const existingColumns = await sqliteService.getAllAsync<{ name: string }>(
+      DB_NAME,
+      `PRAGMA table_info(${tableName});`,
+    );
     const existingColumnNames = new Set(existingColumns.map((column) => column.name));
     for (const column of columns) {
       if (!existingColumnNames.has(column.name)) {
@@ -549,6 +553,27 @@ class PhotosLocalDB {
   async markError(assetId: string, errorMessage?: string): Promise<void> {
     this.ensureOpen();
     await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.markError, [assetId, errorMessage ?? null]);
+  }
+
+  /** Puts a pending or errored asset on hold: `getPendingAssets` skips it until its block is cleared. */
+  async markUploadBlocked(assetId: string, blockReason: UploadBlockReason): Promise<void> {
+    this.ensureOpen();
+    await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.markUploadBlocked, [blockReason, assetId]);
+  }
+
+  /** Puts a backed-up burst or Live Photo on hold: its missing files are not retried until its block is cleared. */
+  async markIncompleteBackupBlocked(assetId: string, blockReason: UploadBlockReason): Promise<void> {
+    this.ensureOpen();
+    await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.markIncompleteBackupBlocked, [
+      blockReason,
+      assetId,
+    ]);
+  }
+
+  /** Releases every asset on hold for the given reason. */
+  async clearUploadBlocks(blockReason: UploadBlockReason): Promise<void> {
+    this.ensureOpen();
+    await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.clearUploadBlocks, [blockReason]);
   }
 
   async getAssetUploadErroredCount(): Promise<number> {
@@ -1031,7 +1056,7 @@ class PhotosLocalDB {
   }
 
   /**
-   * Returns burst representatives whose members haven't been uploaded yet.
+   * Returns burst representatives whose members haven't been uploaded yet and are not on hold.
    *
    * @returns A promise resolving to an array of incomplete burst assets.
    */
@@ -1052,9 +1077,19 @@ class PhotosLocalDB {
     }));
   }
 
+  /** Returns the ids of every burst representative whose members haven't been uploaded yet, on hold or not. */
+  async getIncompleteBurstIds(): Promise<string[]> {
+    const rows = await sqliteService.getAllAsync<{ asset_id: string }>(
+      DB_NAME,
+      assetSyncTable.statements.getIncompleteBurstIds,
+    );
+    return rows.map((row) => row.asset_id);
+  }
+
   /**
    * Returns backed-up Live Photos whose video failed (`'error'`) or still has the content from before an
-   * edit (`'outdated'`), that still have retry attempts left and whose wait since the last attempt is over.
+   * edit (`'outdated'`), that are not on hold,
+   * still have retry attempts left and whose wait since the last attempt is over.
    */
   async getIncompleteLivePhotos(): Promise<IncompleteLivePhoto[]> {
     const rows = await sqliteService.getAllAsync<{
