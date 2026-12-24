@@ -154,6 +154,7 @@ export const retryIncompleteBursts = async (params: {
   uploadMember: (params: UploadMemberParams) => Promise<string>;
   onBurstEvent?: (assetId: string, event: PhotoUploadEvent) => void;
   getShouldDownloadFromICloud?: () => boolean;
+  onBurstBlocked?: (blockReason: UploadBlockReason) => Promise<void>;
 }): Promise<number> => {
   const { deviceId, photosBucket, signal, uploadMember, getShouldDownloadFromICloud = () => true } = params;
 
@@ -188,6 +189,7 @@ export const retryIncompleteBursts = async (params: {
         onUploadBlocked: async (blockReason) => {
           if (isBlockReasonCurrent(blockReason, getShouldDownloadFromICloud())) {
             await photosLocalDB.markIncompleteBackupBlocked(burst.assetId, blockReason);
+            await params.onBurstBlocked?.(blockReason);
           }
         },
       });

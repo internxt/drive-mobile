@@ -1,8 +1,9 @@
 import { AxiosResponseError } from '@internxt/sdk/dist/shared/types/errors';
-import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
+import { AnyAction, createAsyncThunk, createSlice, PayloadAction, ThunkDispatch } from '@reduxjs/toolkit';
 import appService from 'src/services/AppService';
 import asyncStorageService from 'src/services/AsyncStorageService';
 import errorService from 'src/services/ErrorService';
+import fileSystemService from 'src/services/FileSystemService';
 import { networkMonitorService, NetworkStateType } from 'src/services/NetworkMonitorService';
 import { HTTP_PAYMENT_REQUIRED } from 'src/services/common/httpStatusCodes';
 import { PhotoAssetScanner } from 'src/services/photos/PhotoAssetScanner';
@@ -28,6 +29,7 @@ import { hasPhotosFeatureAccess } from './selectors';
 import {
   evaluateNetworkPause,
   hasIncompleteBackupWork,
+  refreshDeviceStorageBlockedCount,
   refreshNotUploadedCounts,
   runUploadThunk,
 } from './thunks/upload';
@@ -78,6 +80,10 @@ export interface PhotosState {
   iCloudOnlyAssetCount: number;
   iCloudOnlyBannerDismissal: ICloudOnlyBannerDismissal | null;
   isICloudOnlyBannerDismissedInSession: boolean;
+  /** iOS only: assets that can't be downloaded from iCloud because the device is full. */
+  deviceStorageBlockedAssetCount: number;
+  /** Free bytes in the device the last time an asset didn't fit, or null if unknown. */
+  freeSpaceWhenStorageFull: number | null;
 }
 
 const initialState: PhotosState = {
@@ -105,7 +111,11 @@ const initialState: PhotosState = {
   iCloudOnlyAssetCount: 0,
   iCloudOnlyBannerDismissal: null,
   isICloudOnlyBannerDismissedInSession: false,
+  deviceStorageBlockedAssetCount: 0,
+  freeSpaceWhenStorageFull: null,
 };
+
+const MIN_FREED_SPACE_TO_RETRY_BYTES = 100 * 1024 * 1024;
 
 const persistPhotosSettings = async (state: PhotosState): Promise<void> => {
   const {
@@ -162,9 +172,10 @@ export const hydratePhotosStateThunk = createAsyncThunk<void, void, { state: Roo
     });
 
     await photosLocalDB.init();
-    await photosLocalDB
-      .clearUploadBlocks('icloud_only')
-      .catch((error) => logger.warn(`[Photos] Failed to release the assets on hold: ${error}`));
+    await Promise.all([
+      photosLocalDB.clearUploadBlocks('icloud_only'),
+      photosLocalDB.clearUploadBlocks('device_storage'),
+    ]).catch((error) => logger.warn(`[Photos] Failed to release the assets on hold: ${error}`));
     const persistedState = await asyncStorageService.getItem(AsyncStorageKey.PhotosSettings);
 
     if (persistedState) {
@@ -423,6 +434,26 @@ export const runFullCloudHistorySyncThunk = createAsyncThunk<void, { force?: boo
   },
 );
 
+const releaseDeviceStorageBlocksIfSpaceWasFreed = async (
+  photosState: PhotosState,
+  dispatch: ThunkDispatch<RootState, unknown, AnyAction>,
+): Promise<void> => {
+  const { deviceStorageBlockedAssetCount, freeSpaceWhenStorageFull } = photosState;
+  if (deviceStorageBlockedAssetCount === 0) {
+    return;
+  }
+  try {
+    const freedSpace = (await fileSystemService.getFreeSpace()) - (freeSpaceWhenStorageFull ?? 0);
+    if (freedSpace >= MIN_FREED_SPACE_TO_RETRY_BYTES) {
+      logger.info('[Photos] Device storage was freed, retrying the assets that did not fit');
+      await photosLocalDB.clearUploadBlocks('device_storage');
+      dispatch(photosSlice.actions.setDeviceStorageBlockedAssetCount(0));
+    }
+  } catch (error) {
+    logger.warn(`[Photos] Failed to check whether device storage was freed: ${error}`);
+  }
+};
+
 export const forceRefreshThunk = createAsyncThunk<void, void, { state: RootState }>(
   'photos/forceRefresh',
   async (_, { getState, dispatch }) => {
@@ -441,6 +472,7 @@ export const forceRefreshThunk = createAsyncThunk<void, void, { state: RootState
     await photosLocalDB.resetErrorsToPending();
     await photosLocalDB.resetPairedVideoAttempts();
     await photosLocalDB.clearUploadBlocks('icloud_only');
+    await photosLocalDB.clearUploadBlocks('device_storage');
     dispatch(photosSlice.actions.setAssetUploadErroredCount(await photosLocalDB.getAssetUploadErroredCount()));
     await dispatch(runDiscoveryThunk()).unwrap();
     const pending = getState().photos.pendingBackupAssets;
@@ -452,6 +484,7 @@ export const forceRefreshThunk = createAsyncThunk<void, void, { state: RootState
       await dispatch(runUploadThunk()).unwrap();
     } else {
       await refreshNotUploadedCounts(dispatch);
+      await refreshDeviceStorageBlockedCount(dispatch);
       logger.info('[ForceRefresh] Discovery complete — no pending assets');
     }
     logger.info('[ForceRefresh] Done');
@@ -488,6 +521,7 @@ export const runBackupCycleThunk = createAsyncThunk<void, void, { state: RootSta
 
     dispatch(runFullCloudHistorySyncThunk());
 
+    await releaseDeviceStorageBlocksIfSpaceWasFreed(getState().photos, dispatch);
     await dispatch(runDiscoveryThunk());
     await refreshNotUploadedCounts(dispatch);
 
@@ -503,6 +537,8 @@ export const runBackupCycleThunk = createAsyncThunk<void, void, { state: RootSta
 
     if (pendingBackupAssets > 0 || (await hasIncompleteBackupWork())) {
       await dispatch(runUploadThunk());
+    } else {
+      await refreshDeviceStorageBlockedCount(dispatch);
     }
   },
 );
@@ -525,6 +561,7 @@ export const resumeBackupThunk = createAsyncThunk<void, void, { state: RootState
     dispatch(photosSlice.actions.setIsPaused(false));
     dispatch(photosSlice.actions.setSyncStatus('idle'));
     await persistPhotosSettings({ ...state, isPaused: false });
+    await photosLocalDB.clearUploadBlocks('device_storage');
     dispatch(runBackupCycleThunk());
   },
 );
@@ -551,6 +588,8 @@ export const setICloudDownloadEnabledThunk = createAsyncThunk<void, boolean, { s
     dispatch(photosSlice.actions.setICloudDownloadEnabled(isICloudDownloadEnabled));
     await persistPhotosSettings(getState().photos);
     if (!isICloudDownloadEnabled) {
+      await photosLocalDB.clearUploadBlocks('device_storage');
+      dispatch(photosSlice.actions.setDeviceStorageBlockedAssetCount(0));
       return;
     }
     await photosLocalDB.clearUploadBlocks('icloud_only');
@@ -668,6 +707,12 @@ export const photosSlice = createSlice({
         dismissedAt: action.payload.dismissedAt,
         assetCount: state.iCloudOnlyAssetCount,
       };
+    },
+    setDeviceStorageBlockedAssetCount: (state, action: PayloadAction<number>) => {
+      state.deviceStorageBlockedAssetCount = action.payload;
+    },
+    setFreeSpaceWhenStorageFull: (state, action: PayloadAction<number | null>) => {
+      state.freeSpaceWhenStorageFull = action.payload;
     },
     pauseForQuotaExceeded: (state) => {
       state.syncStatus = 'paused';
