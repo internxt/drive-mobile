@@ -24,6 +24,7 @@ import { photoPermissionService } from '../../services/photos/photoPermissionSer
 import { NotificationType } from '../../types';
 import ActionProgressModal from './components/ActionProgressModal';
 import BackupDisabledBanner from './components/BackupDisabledBanner';
+import DeviceStorageBanner from './components/DeviceStorageBanner';
 import ICloudOnlyBanner from './components/ICloudOnlyBanner';
 import LimitedAccessBanner from './components/LimitedAccessBanner';
 import MoreActionsBottomSheet from './components/MoreActionsBottomSheet';
@@ -31,6 +32,7 @@ import PhotosHeader from './components/PhotosHeader';
 import PhotosTimeline, { PhotosTimelineHandle } from './components/PhotosTimeline';
 import SelectionToolbar from './components/SelectionToolbar';
 import EnableBackupBottomSheet from './EnableBackupBottomSheet';
+import { useDeviceStorageBanner } from './hooks/useDeviceStorageBanner';
 import { useICloudOnlyBanner } from './hooks/useICloudOnlyBanner';
 import { usePhotoActions } from './hooks/usePhotoActions';
 import { usePhotoDevices } from './hooks/usePhotoDevices';
@@ -140,12 +142,16 @@ const PhotosScreen = (): JSX.Element => {
 
   const handleSelectMorePhotos = useSelectMorePhotos(reloadLocal);
 
+  const { isVisible: isDeviceStorageBannerVisible, dismiss: dismissDeviceStorageBanner } = useDeviceStorageBanner();
   const { isVisible: isICloudOnlyBannerVisible, dismiss: dismissICloudOnlyBanner } = useICloudOnlyBanner();
   const handleManageICloudDownloads = useCallback(() => navigation.navigate('Settings'), [navigation]);
 
   const listHeader = useMemo(() => {
     if (accessState.type === 'backup-off') {
       return <BackupDisabledBanner onEnablePress={handleEnableBackup} />;
+    }
+    if (isDeviceStorageBannerVisible) {
+      return <DeviceStorageBanner onDismissPress={dismissDeviceStorageBanner} />;
     }
     if (isICloudOnlyBannerVisible) {
       return <ICloudOnlyBanner onManagePress={handleManageICloudDownloads} onDismissPress={dismissICloudOnlyBanner} />;
@@ -160,6 +166,8 @@ const PhotosScreen = (): JSX.Element => {
     permissionStatus,
     handleEnableBackup,
     handleSelectMorePhotos,
+    isDeviceStorageBannerVisible,
+    dismissDeviceStorageBanner,
     isICloudOnlyBannerVisible,
     handleManageICloudDownloads,
     dismissICloudOnlyBanner,

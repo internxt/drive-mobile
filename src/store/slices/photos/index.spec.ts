@@ -304,6 +304,7 @@ describe('photos slice', () => {
       iCloudOnlyBannerDismissal: null,
       isICloudOnlyBannerDismissedInSession: false,
       deviceStorageBlockedAssetCount: 0,
+      isDeviceStorageBannerDismissed: false,
       freeSpaceWhenStorageFull: null,
     };
     mockAsyncStorage.getItem.mockResolvedValueOnce(JSON.stringify(saved));
@@ -1587,6 +1588,56 @@ describe('photos slice', () => {
       await flushAsyncWork();
 
       expect(mockPhotosLocalDB.clearUploadBlocks).toHaveBeenCalledWith('device_storage');
+    });
+
+    test('when another asset does not fit, then a banner that was closed can be shown again', async () => {
+      const store = makeBackupStore({ isDeviceStorageBannerDismissed: true });
+      arrangePendingAsset();
+      failForLackOfSpace();
+
+      await store.dispatch(runUploadThunk());
+
+      expect(store.getState().photos.isDeviceStorageBannerDismissed).toBe(false);
+    });
+
+    test('when a backup ends and no other asset ran out of space, then the banner stays closed', async () => {
+      blockedCount = 2;
+      const store = makeBackupStore({ isDeviceStorageBannerDismissed: true });
+      arrangePendingAsset();
+
+      await store.dispatch(runUploadThunk());
+
+      expect(store.getState().photos).toMatchObject({
+        deviceStorageBlockedAssetCount: 2,
+        isDeviceStorageBannerDismissed: true,
+      });
+    });
+
+    test.each([
+      ['refreshes', forceRefreshThunk],
+      ['resumes the backup', resumeBackupThunk],
+    ])('when the user %s, then a banner that was closed can be shown again', async (_, thunk) => {
+      const store = makeBackupStore({ isDeviceStorageBannerDismissed: true });
+
+      await store.dispatch(thunk());
+      await flushAsyncWork();
+
+      expect(store.getState().photos.isDeviceStorageBannerDismissed).toBe(false);
+    });
+
+    test('when the user uploads by hand an asset that still does not fit, then the banner can be shown again', async () => {
+      blockedCount = 1;
+      const store = makeBackupStore({ isDeviceStorageBannerDismissed: true });
+      mockScanner.getAssetsByIds.mockResolvedValueOnce([{ id: 'a1' }] as never);
+      mockPhotosLocalDB.markUploadBlocked.mockResolvedValue(undefined);
+      failForLackOfSpace();
+
+      await store.dispatch(uploadAssetsManuallyThunk({ assetIds: ['a1'], signal: new AbortController().signal }));
+
+      expect(store.getState().photos).toMatchObject({
+        deviceStorageBlockedAssetCount: 1,
+        isDeviceStorageBannerDismissed: false,
+      });
     });
 
     test('when the app starts or downloading is turned off, then the assets on hold for lack of space are released', async () => {

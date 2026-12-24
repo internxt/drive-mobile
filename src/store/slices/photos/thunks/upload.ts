@@ -197,8 +197,8 @@ export const refreshDeviceStorageBlockedCount = async (dispatch: UploadThunkDisp
 };
 
 /**
- * Returns a function to call with each asset put on hold. The first time one doesn't fit in the device, it records the
- * free space at that moment.
+ * Returns a function to call with each asset put on hold. The first time one doesn't fit in the device, it shows the
+ * banner, even if it was closed, and records the free space at that moment.
  */
 const createUploadBlockReporter = (dispatch: UploadThunkDispatch) => {
   let isStorageFullReported = false;
@@ -212,6 +212,7 @@ const createUploadBlockReporter = (dispatch: UploadThunkDispatch) => {
       return null;
     });
     dispatch(photosSlice.actions.setFreeSpaceWhenStorageFull(freeSpace));
+    dispatch(photosSlice.actions.setIsDeviceStorageBannerDismissed(false));
     await refreshDeviceStorageBlockedCount(dispatch);
   };
 };
@@ -560,6 +561,7 @@ export const uploadAssetsManuallyThunk = createAsyncThunk<
 
   let uploadError: Error | null = null;
   const reportUploadBlock = createUploadBlockReporter(dispatch);
+  dispatch(photosSlice.actions.setIsDeviceStorageBannerDismissed(false));
 
   await PhotoUploadQueue.start(
     jobs,
