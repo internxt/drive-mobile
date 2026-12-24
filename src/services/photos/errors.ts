@@ -24,6 +24,14 @@ export class AssetOnlyInICloudError extends Error {
   }
 }
 
+/** The original is only in iCloud and the device has no storage left to download it. */
+export class DeviceStorageFullError extends Error {
+  constructor(assetId: string) {
+    super(`Asset ${assetId} can't be downloaded from iCloud because the device storage is full`);
+    this.name = 'DeviceStorageFullError';
+  }
+}
+
 /** A failed upload to the bucket, with the HTTP status of the original error when it had one. */
 export class BucketUploadError extends Error {
   constructor(
