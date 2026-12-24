@@ -17,7 +17,7 @@ jest.mock('src/services/photos/database/photosLocalDB', () => ({
   photosLocalDB: {
     init: jest.fn().mockResolvedValue(undefined),
     getSyncedEntries: jest.fn(),
-    getIncompleteBurstAssets: jest.fn().mockResolvedValue([]),
+    getIncompleteBurstIds: jest.fn().mockResolvedValue([]),
     deleteAssetSyncBulk: jest.fn().mockResolvedValue(undefined),
   },
 }));

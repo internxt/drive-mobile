@@ -48,7 +48,9 @@ const statements = {
       content_file_id             TEXT,
       bucket                      TEXT,
       -- uuid of the day folder this asset was uploaded into, straight from the upload call.
-      folder_uuid                 TEXT
+      folder_uuid                 TEXT,
+      -- Why the upload is on hold; NULL when nothing blocks it.
+      upload_block_reason         TEXT
     );
   `,
   createIndex: `CREATE INDEX IF NOT EXISTS idx_asset_sync_status ON ${TABLE_NAME}(status);`,
@@ -84,7 +86,8 @@ const statements = {
       media_type    = COALESCE(excluded.media_type, ${TABLE_NAME}.media_type),
       is_live_photo = excluded.is_live_photo,
       -- BURST:
-      is_burst      = excluded.is_burst
+      is_burst      = excluded.is_burst,
+      upload_block_reason = NULL
     WHERE ${TABLE_NAME}.status = 'synced';
   `,
 
@@ -99,6 +102,7 @@ const statements = {
       synced_at              = excluded.synced_at,
       last_attempt_at        = excluded.last_attempt_at,
       modification_time      = excluded.modification_time,
+      upload_block_reason    = NULL,
       thumbnail_bucket_id    = ${keepForSameRemoteFile('thumbnail_bucket_id')},
       thumbnail_bucket_file  = ${keepForSameRemoteFile('thumbnail_bucket_file')},
       thumbnail_type         = ${keepForSameRemoteFile('thumbnail_type')},
@@ -123,6 +127,7 @@ const statements = {
       paired_video_remote_file_id = excluded.paired_video_remote_file_id,
       paired_video_status         = excluded.paired_video_status,
       paired_video_attempt_count  = 0,
+      upload_block_reason         = NULL,
       thumbnail_bucket_id         = ${keepForSameRemoteFile('thumbnail_bucket_id')},
       thumbnail_bucket_file       = ${keepForSameRemoteFile('thumbnail_bucket_file')},
       thumbnail_type              = ${keepForSameRemoteFile('thumbnail_type')},
@@ -148,6 +153,7 @@ const statements = {
       burst_id                     = excluded.burst_id,
       burst_member_remote_file_ids = excluded.burst_member_remote_file_ids,
       burst_member_count           = excluded.burst_member_count,
+      upload_block_reason          = NULL,
       thumbnail_bucket_id          = ${keepForSameRemoteFile('thumbnail_bucket_id')},
       thumbnail_bucket_file        = ${keepForSameRemoteFile('thumbnail_bucket_file')},
       thumbnail_type               = ${keepForSameRemoteFile('thumbnail_type')},
@@ -163,9 +169,20 @@ const statements = {
       status          = 'error',
       error_message   = excluded.error_message,
       attempt_count   = ${TABLE_NAME}.attempt_count + 1,
-      last_attempt_at = excluded.last_attempt_at
+      last_attempt_at = excluded.last_attempt_at,
+      upload_block_reason = NULL
     WHERE ${TABLE_NAME}.status != 'synced';
   `,
+
+  markUploadBlocked: `
+    UPDATE ${TABLE_NAME} SET
+      upload_block_reason = ?,
+      status = CASE WHEN status = 'error' THEN 'pending' ELSE status END
+    WHERE asset_id = ?
+      AND status IN ('pending', 'pending_edit', 'error');
+  `,
+  markIncompleteBackupBlocked: `UPDATE ${TABLE_NAME} SET upload_block_reason = ? WHERE asset_id = ? AND status = 'synced';`,
+  clearUploadBlocks: `UPDATE ${TABLE_NAME} SET upload_block_reason = NULL WHERE upload_block_reason = ?;`,
 
   cacheFileSize: `
     UPDATE ${TABLE_NAME} SET file_size = ? WHERE asset_id = ?;
@@ -202,13 +219,16 @@ const statements = {
     `UPDATE ${TABLE_NAME} SET status = 'synced', deleted_at = NULL WHERE status = 'cloud_deleted' AND remote_file_id IN (${placeholders});`,
   getPendingAssets: `
     SELECT asset_id, status, remote_file_id, paired_video_remote_file_id, is_burst, burst_member_count FROM ${TABLE_NAME}
-    WHERE status IN ('pending', 'pending_edit')
-       OR (
-         status = 'error'
-         AND attempt_count < 5
-         AND last_attempt_at IS NOT NULL
-         AND last_attempt_at < (unixepoch() * 1000) - ${retryDelayMsSql('attempt_count')}
-       )
+    WHERE upload_block_reason IS NULL
+      AND (
+        status IN ('pending', 'pending_edit')
+        OR (
+          status = 'error'
+          AND attempt_count < 5
+          AND last_attempt_at IS NOT NULL
+          AND last_attempt_at < (unixepoch() * 1000) - ${retryDelayMsSql('attempt_count')}
+        )
+      )
     ORDER BY creation_time DESC NULLS LAST;
   `,
   markDeleted: `
@@ -227,7 +247,8 @@ const statements = {
       burst_member_remote_file_ids = NULL,
       burst_member_count = NULL,
       paired_video_remote_file_id = NULL,
-      paired_video_status = NULL
+      paired_video_status = NULL,
+      upload_block_reason = NULL
     WHERE status = 'synced'
       AND (synced_at IS NULL OR synced_at < ?);
   `,
@@ -258,6 +279,13 @@ const statements = {
     FROM ${TABLE_NAME}
     WHERE status = 'synced'
       AND is_burst = 1
+      AND burst_member_count IS NULL
+      AND upload_block_reason IS NULL;
+  `,
+  getIncompleteBurstIds: `
+    SELECT asset_id FROM ${TABLE_NAME}
+    WHERE status = 'synced'
+      AND is_burst = 1
       AND burst_member_count IS NULL;
   `,
 
@@ -267,6 +295,7 @@ const statements = {
     WHERE status = 'synced'
       AND is_live_photo = 1
       AND paired_video_status IN ('error', 'outdated')
+      AND upload_block_reason IS NULL
       AND paired_video_attempt_count < ${PAIRED_VIDEO_MAX_ATTEMPTS}
       AND (
         last_attempt_at IS NULL
@@ -326,6 +355,7 @@ const addedColumns = [
   { name: 'bucket', type: 'TEXT' },
   { name: 'folder_uuid', type: 'TEXT' },
   { name: 'paired_video_attempt_count', type: 'INTEGER NOT NULL DEFAULT 0' },
+  { name: 'upload_block_reason', type: 'TEXT' },
 ];
 
 export default { TABLE_NAME, statements, addedColumns };
