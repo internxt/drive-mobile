@@ -51,6 +51,8 @@ const makeWrapper = (photosState?: Partial<PhotosState>) => {
         iCloudOnlyAssetCount: 0,
         iCloudOnlyBannerDismissal: null,
         isICloudOnlyBannerDismissedInSession: false,
+        deviceStorageBlockedAssetCount: 0,
+        freeSpaceWhenStorageFull: null,
         ...photosState,
       },
     },

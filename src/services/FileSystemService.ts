@@ -359,6 +359,12 @@ class FileSystemService {
     await this.clearTempDir();
   }
 
+  /** Returns the free storage of the device, in bytes. */
+  public async getFreeSpace(): Promise<number> {
+    const { freeSpace } = await RNFS.getFSInfo();
+    return freeSpace;
+  }
+
   public async checkAvailableStorage(requiredSpace: number, bufferMultiplier = 1.3): Promise<boolean> {
     try {
       const fsInfo = await RNFS.getFSInfo();
