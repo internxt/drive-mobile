@@ -38,7 +38,8 @@ import photosReducer, {
   uploadAssetsManuallyThunk,
 } from './index';
 import { hasPhotosFeatureAccess } from './selectors';
-import { AssetOnlyInICloudError } from 'src/services/photos/errors';
+import fileSystemService from 'src/services/FileSystemService';
+import { AssetOnlyInICloudError, DeviceStorageFullError } from 'src/services/photos/errors';
 import { completeSyncForAsset } from './thunks/upload';
 
 jest.mock('src/services/NetworkMonitorService', () => ({
@@ -302,6 +303,8 @@ describe('photos slice', () => {
       iCloudOnlyAssetCount: 0,
       iCloudOnlyBannerDismissal: null,
       isICloudOnlyBannerDismissedInSession: false,
+      deviceStorageBlockedAssetCount: 0,
+      freeSpaceWhenStorageFull: null,
     };
     mockAsyncStorage.getItem.mockResolvedValueOnce(JSON.stringify(saved));
 
@@ -1234,7 +1237,7 @@ describe('photos slice', () => {
       await flushAsyncWork();
 
       expect(getPersistedState().isICloudDownloadEnabled).toBe(false);
-      expect(mockPhotosLocalDB.clearUploadBlocks).not.toHaveBeenCalled();
+      expect(mockPhotosLocalDB.clearUploadBlocks).not.toHaveBeenCalledWith('icloud_only');
       expect(mockScanner.scanAll).not.toHaveBeenCalled();
     });
 
@@ -1390,6 +1393,209 @@ describe('photos slice', () => {
       await store.dispatch(forceRefreshThunk());
 
       expect(mockPhotosLocalDB.clearUploadBlocks).toHaveBeenCalledWith('icloud_only');
+    });
+  });
+
+  describe('device without space for the originals in iCloud', () => {
+    const FREE_SPACE_WHEN_FULL = 50 * 1024 * 1024;
+    const MANY_FREED_BYTES = 500 * 1024 * 1024;
+    const FEW_FREED_BYTES = 1024;
+    let getFreeSpace: jest.SpyInstance;
+    let blockedCount: number;
+
+    const makeBackupStore = (state: Partial<PhotosState> = {}) => {
+      const store = makeStore();
+      store.dispatch(
+        photosSlice.actions.setState({
+          enabled: true,
+          permissionStatus: 'granted',
+          deviceId: 'device-1',
+          photosBucket: 'bucket-1',
+          ...state,
+        }),
+      );
+      return store;
+    };
+
+    const failForLackOfSpace = (assetId = 'a1') => {
+      mockUploadQueue.start.mockImplementationOnce(async (_jobs, _deviceId, _bucket, callbacks) => {
+        await callbacks.onAssetError?.(assetId, new DeviceStorageFullError(assetId));
+      });
+    };
+
+    const arrangePendingAsset = () => {
+      mockPhotosLocalDB.getPendingAssets.mockResolvedValueOnce([
+        {
+          assetId: 'a1',
+          status: 'pending',
+          remoteFileId: null,
+          pairedVideoRemoteFileId: null,
+          isBurst: false,
+          burstMemberCount: null,
+        },
+      ]);
+    };
+
+    beforeEach(() => {
+      blockedCount = 0;
+      getFreeSpace = jest.spyOn(fileSystemService, 'getFreeSpace').mockResolvedValue(FREE_SPACE_WHEN_FULL);
+      mockPhotosLocalDB.getUploadBlockedCount.mockImplementation(async (reason) =>
+        reason === 'device_storage' ? blockedCount : 0,
+      );
+      mockPhotosLocalDB.markUploadBlocked.mockImplementation(async () => {
+        blockedCount += 1;
+      });
+      mockPhotosLocalDB.clearUploadBlocks.mockImplementation(async (reason) => {
+        blockedCount = reason === 'device_storage' ? 0 : blockedCount;
+      });
+    });
+
+    afterEach(() => {
+      getFreeSpace.mockRestore();
+      mockPhotosLocalDB.getUploadBlockedCount.mockReset().mockResolvedValue(0);
+      mockPhotosLocalDB.markUploadBlocked.mockReset().mockResolvedValue(undefined);
+      mockPhotosLocalDB.clearUploadBlocks.mockReset().mockResolvedValue(undefined);
+    });
+
+    test('when an asset does not fit, then it is put on hold instead of marked as failed', async () => {
+      const store = makeBackupStore();
+      arrangePendingAsset();
+      failForLackOfSpace();
+
+      await store.dispatch(runUploadThunk());
+
+      expect(mockPhotosLocalDB.markUploadBlocked).toHaveBeenCalledWith('a1', 'device_storage');
+      expect(mockPhotosLocalDB.markError).not.toHaveBeenCalled();
+      expect(store.getState().photos).toMatchObject({
+        deviceStorageBlockedAssetCount: 1,
+        freeSpaceWhenStorageFull: FREE_SPACE_WHEN_FULL,
+      });
+    });
+
+    test('when space is freed after an asset did not fit, then the free space is the one there was when it failed', async () => {
+      const store = makeBackupStore();
+      arrangePendingAsset();
+      let countAfterFailing: number | undefined;
+      mockUploadQueue.start.mockImplementationOnce(async (_jobs, _deviceId, _bucket, callbacks) => {
+        await callbacks.onAssetError?.('a1', new DeviceStorageFullError('a1'));
+        countAfterFailing = store.getState().photos.deviceStorageBlockedAssetCount;
+        getFreeSpace.mockResolvedValue(FREE_SPACE_WHEN_FULL + MANY_FREED_BYTES);
+        await callbacks.onAssetError?.('a2', new DeviceStorageFullError('a2'));
+      });
+
+      await store.dispatch(runUploadThunk());
+
+      expect(countAfterFailing).toBe(1);
+      expect(store.getState().photos).toMatchObject({
+        deviceStorageBlockedAssetCount: 2,
+        freeSpaceWhenStorageFull: FREE_SPACE_WHEN_FULL,
+      });
+    });
+
+    test('when a burst or a Live Photo does not fit, then the free space is recorded', async () => {
+      for (const mockRetry of [mockRetryIncompleteBursts, mockRetryIncompleteLivePhotos]) {
+        const store = makeBackupStore();
+        arrangePendingAsset();
+        mockPhotosLocalDB.getIncompleteLivePhotos.mockResolvedValueOnce([
+          { assetId: 'live-1', pairedVideoRemoteFileId: null, fileName: null, creationTime: 1, modificationTime: 1 },
+        ]);
+        await store.dispatch(runUploadThunk());
+        const { onBurstBlocked, onLivePhotoBlocked } = mockRetry.mock.lastCall[0];
+
+        await (onBurstBlocked ?? onLivePhotoBlocked)('device_storage');
+
+        expect(store.getState().photos.freeSpaceWhenStorageFull).toBe(FREE_SPACE_WHEN_FULL);
+      }
+    });
+
+    test('when space is freed and the assets on hold are being retried, then they no longer count as on hold', async () => {
+      blockedCount = 3;
+      getFreeSpace.mockResolvedValue(FREE_SPACE_WHEN_FULL + MANY_FREED_BYTES);
+      const store = makeBackupStore({
+        deviceStorageBlockedAssetCount: 3,
+        freeSpaceWhenStorageFull: FREE_SPACE_WHEN_FULL,
+      });
+      const pendingAsset = {
+        assetId: 'a1',
+        status: 'pending' as const,
+        remoteFileId: null,
+        pairedVideoRemoteFileId: null,
+        isBurst: false,
+        burstMemberCount: null,
+      };
+      mockPhotosLocalDB.getPendingAssets.mockResolvedValueOnce([pendingAsset]).mockResolvedValueOnce([pendingAsset]);
+      let countDuringUpload: number | undefined;
+      mockUploadQueue.start.mockImplementationOnce(async () => {
+        countDuringUpload = store.getState().photos.deviceStorageBlockedAssetCount;
+      });
+
+      await store.dispatch(runBackupCycleThunk());
+
+      expect(countDuringUpload).toBe(0);
+      expect(store.getState().photos.deviceStorageBlockedAssetCount).toBe(0);
+    });
+
+    test('when downloading is turned off while an asset is being read, then that asset is not put on hold', async () => {
+      const store = makeBackupStore();
+      arrangePendingAsset();
+      mockUploadQueue.start.mockImplementationOnce(async (_jobs, _deviceId, _bucket, callbacks) => {
+        store.dispatch(photosSlice.actions.setICloudDownloadEnabled(false));
+        await callbacks.onAssetError?.('a1', new DeviceStorageFullError('a1'));
+      });
+
+      await store.dispatch(runUploadThunk());
+
+      expect(mockPhotosLocalDB.markUploadBlocked).not.toHaveBeenCalled();
+      expect(mockPhotosLocalDB.markError).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['enough space was freed', MANY_FREED_BYTES, 0],
+      ['hardly any space was freed', FEW_FREED_BYTES, 3],
+    ])(
+      'when a backup starts and %s, then the assets on hold are retried only if it is worth it',
+      async (_, freedBytes, expectedCount) => {
+        blockedCount = 3;
+        getFreeSpace.mockResolvedValue(FREE_SPACE_WHEN_FULL + freedBytes);
+        const store = makeBackupStore({
+          deviceStorageBlockedAssetCount: 3,
+          freeSpaceWhenStorageFull: FREE_SPACE_WHEN_FULL,
+        });
+
+        await store.dispatch(runBackupCycleThunk());
+
+        expect(store.getState().photos.deviceStorageBlockedAssetCount).toBe(expectedCount);
+      },
+    );
+
+    test('when the free space cannot be read, then the backup still runs', async () => {
+      getFreeSpace.mockRejectedValue(new Error('no file system info'));
+      const store = makeBackupStore({ deviceStorageBlockedAssetCount: 3 });
+
+      await store.dispatch(runBackupCycleThunk());
+
+      expect(mockScanner.scanAll).toHaveBeenCalled();
+    });
+
+    test.each([
+      ['refreshes', forceRefreshThunk],
+      ['resumes the backup', resumeBackupThunk],
+    ])('when the user %s, then the assets on hold are released', async (_, thunk) => {
+      const store = makeBackupStore();
+
+      await store.dispatch(thunk());
+      await flushAsyncWork();
+
+      expect(mockPhotosLocalDB.clearUploadBlocks).toHaveBeenCalledWith('device_storage');
+    });
+
+    test('when the app starts or downloading is turned off, then the assets on hold for lack of space are released', async () => {
+      await makeStore().dispatch(hydratePhotosStateThunk());
+      expect(mockPhotosLocalDB.clearUploadBlocks).toHaveBeenCalledWith('device_storage');
+
+      mockPhotosLocalDB.clearUploadBlocks.mockClear();
+      await makeBackupStore().dispatch(setICloudDownloadEnabledThunk(false));
+      expect(mockPhotosLocalDB.clearUploadBlocks).toHaveBeenCalledWith('device_storage');
     });
   });
 

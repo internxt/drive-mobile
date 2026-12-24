@@ -3,7 +3,7 @@ import { AbortError } from 'src/network/errors';
 import asyncStorageService from 'src/services/AsyncStorageService';
 import { logger } from 'src/services/common';
 import fileSystemService from 'src/services/FileSystemService';
-import { IncompleteLivePhoto, photosLocalDB } from '../database/photosLocalDB';
+import { IncompleteLivePhoto, photosLocalDB, UploadBlockReason } from '../database/photosLocalDB';
 import { exportLivePhotoComponents } from '../LivePhotoNativeModule';
 import { getExportBlockReason, isBlockReasonCurrent } from '../nativeExportErrors';
 import { PhotoAssetScanner } from '../PhotoAssetScanner';
@@ -71,6 +71,7 @@ interface RetryIncompleteLivePhotosParams {
   isQuotaExceededError: (error: Error) => boolean;
   onPairedVideoUploaded?: (uploadedPairedVideo: UploadedPairedVideo) => Promise<void>;
   getShouldDownloadFromICloud?: () => boolean;
+  onLivePhotoBlocked?: (blockReason: UploadBlockReason) => Promise<void>;
 }
 
 type LivePhotoRetryOutcome = 'uploaded' | 'failed' | 'cancelled' | 'quotaExceeded';
@@ -84,12 +85,14 @@ const recordExportFailure = async (
   exportError: unknown,
   wasDownloadAllowed: boolean,
   getShouldDownloadFromICloud: () => boolean,
+  onLivePhotoBlocked: RetryIncompleteLivePhotosParams['onLivePhotoBlocked'],
 ): Promise<void> => {
   const blockReason = getExportBlockReason(exportError, wasDownloadAllowed);
   if (blockReason) {
     logger.info(`[LivePhotoUpload] ${assetId} has to wait to be downloaded from iCloud: ${blockReason}`);
     if (isBlockReasonCurrent(blockReason, getShouldDownloadFromICloud())) {
       await photosLocalDB.markIncompleteBackupBlocked(assetId, blockReason);
+      await onLivePhotoBlocked?.(blockReason);
     }
   } else if (isPermanentExportError(exportError)) {
     logger.warn(`[LivePhotoUpload] ${assetId} can't be exported, not retrying: ${String(exportError)}`);
@@ -118,6 +121,7 @@ const retryLivePhotoVideo = async (
     isQuotaExceededError,
     onPairedVideoUploaded,
     getShouldDownloadFromICloud = () => true,
+    onLivePhotoBlocked,
   } = params;
 
   if (!nameAndDates) {
@@ -131,7 +135,13 @@ const retryLivePhotoVideo = async (
   try {
     components = await exportLivePhotoComponents(livePhoto.assetId, shouldDownloadFromICloud);
   } catch (exportError) {
-    await recordExportFailure(livePhoto.assetId, exportError, shouldDownloadFromICloud, getShouldDownloadFromICloud);
+    await recordExportFailure(
+      livePhoto.assetId,
+      exportError,
+      shouldDownloadFromICloud,
+      getShouldDownloadFromICloud,
+      onLivePhotoBlocked,
+    );
     return 'failed';
   }
 
