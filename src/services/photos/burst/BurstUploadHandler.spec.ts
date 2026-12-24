@@ -236,6 +236,20 @@ describe('burst upload handler — retryIncompleteBursts', () => {
     },
   );
 
+  test('when the photos of a burst do not fit in the device, then it is put on hold for lack of space', async () => {
+    mockPhotosLocalDB.getIncompleteBurstAssets.mockResolvedValue([
+      { assetId: 'burst-1', remoteFileId: 'remote-1', fileName: 'IMG_0001.heic', creationTime: 1, modificationTime: 1 },
+    ]);
+    mockExportBurstMembers.mockRejectedValueOnce(
+      Object.assign(new Error('not enough space'), { code: 'NOT_ENOUGH_SPACE' }),
+    );
+
+    await retryIncompleteBursts({ deviceId: 'dev-1', photosBucket: 'bucket-1', uploadMember });
+
+    expect(mockPhotosLocalDB.markIncompleteBackupBlocked).toHaveBeenCalledWith('burst-1', 'device_storage');
+    expect(mockPhotosLocalDB.markSyncedBurst).not.toHaveBeenCalled();
+  });
+
   test('when a burst gains members on retry, then it is marked complete with the member count', async () => {
     mockPhotosLocalDB.getIncompleteBurstAssets.mockResolvedValue([
       {

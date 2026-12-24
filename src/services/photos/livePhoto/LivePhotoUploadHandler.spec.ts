@@ -185,6 +185,16 @@ describe('retrying the video of Live Photos whose video is missing or outdated i
     expect(retryResult.completedCount).toBe(1);
   });
 
+  test('when a Live Photo does not fit in the device, then it is put on hold for lack of space and no attempt is spent', async () => {
+    livePhotosToRetry = [makeIncompleteLivePhoto()];
+    mockExportLivePhotoComponents.mockRejectedValueOnce(makeNativeError('NOT_ENOUGH_SPACE'));
+
+    await runRetry(undefined, () => true);
+
+    expect(mockPhotosLocalDB.markIncompleteBackupBlocked).toHaveBeenCalledWith('asset-1', 'device_storage');
+    expect(mockPhotosLocalDB.addPairedVideoAttempt).not.toHaveBeenCalled();
+  });
+
   test('when downloading from iCloud is turned on while a Live Photo is being read, then it is not put on hold', async () => {
     livePhotosToRetry = [makeIncompleteLivePhoto()];
     let isDownloadAllowed = false;
