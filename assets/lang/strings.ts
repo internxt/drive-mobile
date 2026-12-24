@@ -170,6 +170,10 @@ const translations = {
           message: 'Internxt only has access to selected photos. ',
           selectMoreCta: 'Select more photos.',
         },
+        iCloudOnly: {
+          message: 'Some assets are only in iCloud and must be downloaded to be backed up. ',
+          manageCta: 'Manage automatic downloads',
+        },
         groupHeader: {
           items: 'items',
           today: 'Today',
@@ -1372,6 +1376,10 @@ const translations = {
         limitedAccess: {
           message: 'Internxt solo tiene acceso a fotos seleccionadas. ',
           selectMoreCta: 'Seleccionar más fotos.',
+        },
+        iCloudOnly: {
+          message: 'Algunos elementos están solo en iCloud y hay que descargarlos para hacer su backup. ',
+          manageCta: 'Gestionar descargas automáticas',
         },
         groupHeader: {
           items: 'elementos',

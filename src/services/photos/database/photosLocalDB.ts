@@ -576,6 +576,15 @@ class PhotosLocalDB {
     await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.clearUploadBlocks, [blockReason]);
   }
 
+  async getUploadBlockedCount(blockReason: UploadBlockReason): Promise<number> {
+    const rows = await sqliteService.getAllAsync<{ count: number }>(
+      DB_NAME,
+      assetSyncTable.statements.getUploadBlockedCount,
+      [blockReason],
+    );
+    return rows[0]?.count ?? 0;
+  }
+
   async getAssetUploadErroredCount(): Promise<number> {
     const rows = await sqliteService.getAllAsync<{ count: number }>(
       DB_NAME,

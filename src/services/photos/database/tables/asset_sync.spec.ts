@@ -211,6 +211,29 @@ describe('keeping an asset on hold', () => {
     expect(getAssetIdsToRetry()).toEqual(['burst-1', 'live-photo-1']);
   });
 
+  test('when assets are on hold, then only the ones that can still be uploaded are counted', () => {
+    insertIncompleteBackups();
+    blockIncompleteBackups();
+    insertAsset(ASSET_ID, 'pending');
+    blockAsset(ASSET_ID);
+    insertAsset('asset-2', 'pending');
+    insertAsset('asset-3', 'pending');
+    blockAsset('asset-3');
+    database.prepare(statements.markDeleted).run('asset-3');
+
+    expect(database.prepare(statements.getUploadBlockedCount).get(BLOCK_REASON)).toMatchObject({ count: 3 });
+  });
+
+  test('when an asset that was never uploaded is on hold, then it is checked against the photos on the device', () => {
+    insertAsset(ASSET_ID, 'pending');
+    blockAsset(ASSET_ID);
+    insertAsset('asset-2', 'pending');
+
+    expect(database.prepare(statements.getAllTrackedAssetIds).all()).toEqual([
+      expect.objectContaining({ asset_id: ASSET_ID }),
+    ]);
+  });
+
   test('when a burst is on hold, then it still counts as incomplete', () => {
     insertIncompleteBackups();
     blockIncompleteBackups();
