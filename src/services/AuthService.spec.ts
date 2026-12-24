@@ -90,11 +90,11 @@ describe('Changing the account password', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockGetItem.mockImplementation((key: AsyncStorageKey) =>
-      Promise.resolve(key === AsyncStorageKey.Token ? 'the access token' : 'the photos token'),
+      Promise.resolve(key === AsyncStorageKey.PhotosToken ? 'the photos token' : null),
     );
     mockGetUser.mockResolvedValue(storedUser);
     mockSecurityDetails.mockResolvedValue({ encryptedSalt: 'the stored salt' });
-    mockChangePassword.mockResolvedValue({ token: 'a fresh access token', newToken: 'a fresh photos token' });
+    mockChangePassword.mockResolvedValue({ newToken: 'a fresh photos token' });
   });
 
   test('when the password is changed, then both private keys are unlocked with the password being replaced', async () => {
@@ -155,7 +155,6 @@ describe('Changing the account password', () => {
     const result = await authService.doChangePassword({ password: 'the old one', newPassword: 'the new one' });
 
     expect(result).toEqual({
-      token: 'a fresh access token',
       newToken: 'a fresh photos token',
       encryptedPrivateKeys: {
         ecc: lockedWithNewPassword(STORED_ECC_KEY),
@@ -180,6 +179,50 @@ describe('Changing the account password', () => {
       authService.doChangePassword({ password: 'the old one', newPassword: 'the new one' }),
     ).rejects.toThrow();
     expect(mockChangePassword).not.toHaveBeenCalled();
+  });
+});
+
+describe('Reading the stored session', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGetItem.mockImplementation((key: AsyncStorageKey) =>
+      Promise.resolve(key === AsyncStorageKey.PhotosToken ? 'the photos token' : null),
+    );
+    mockGetUser.mockResolvedValue(storedUser);
+  });
+
+  test('when no legacy token is stored, then the stored credentials are still returned', async () => {
+    const { credentials } = await authService.getAuthCredentials();
+
+    expect(credentials).toEqual({ photosToken: 'the photos token', user: storedUser });
+  });
+
+  test('when the photos token is missing, then reading the credentials fails', async () => {
+    mockGetItem.mockResolvedValue(null);
+
+    await expect(authService.getAuthCredentials()).rejects.toThrow();
+  });
+});
+
+describe('Signing in through the web', () => {
+  const VALID_MNEMONIC =
+    'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+  const encode = (value: string) => Buffer.from(value, 'utf-8').toString('base64');
+
+  test('when the refresh response has no legacy token, then signing in through the web succeeds', async () => {
+    jest
+      .spyOn(authService, 'refreshAuthToken')
+      .mockResolvedValue({ newToken: 'a fresh photos token', user: { email: 'someone@example.com' } as never });
+
+    const result = await authService.handleWebLogin({
+      mnemonic: encode(VALID_MNEMONIC),
+      newToken: encode('the web photos token'),
+    });
+
+    expect(result).toEqual({
+      newToken: 'a fresh photos token',
+      user: { email: 'someone@example.com', mnemonic: VALID_MNEMONIC },
+    });
   });
 });
 

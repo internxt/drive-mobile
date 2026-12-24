@@ -28,7 +28,6 @@ export type RootStackParamList = {
   WebLogin:
     | {
         mnemonic?: string;
-        token?: string;
         newToken?: string;
         privateKey?: string;
       }

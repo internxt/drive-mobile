@@ -23,7 +23,6 @@ import { signOutThunk as photosSignOutThunk } from '../photos';
 import { uiActions } from '../ui';
 export interface AuthState {
   loggedIn: boolean | null;
-  token: string;
   photosToken: string;
   user: UserSettings | undefined;
   securityDetails: SecurityDetails | undefined;
@@ -32,7 +31,6 @@ export interface AuthState {
 
 const initialState: AuthState = {
   loggedIn: null,
-  token: '',
   photosToken: '',
   user: undefined,
   securityDetails: undefined,
@@ -75,10 +73,7 @@ export const initializeThunk = createAsyncThunk<void, void, { state: RootState }
     const { credentials } = await authService.getAuthCredentials();
 
     if (credentials) {
-      SdkManager.init({
-        token: credentials.accessToken,
-        newToken: credentials.photosToken,
-      });
+      SdkManager.init({ newToken: credentials.photosToken });
       errorService.setGlobalErrorContext({
         email: credentials.user.email,
         userId: credentials.user.userId,
@@ -107,19 +102,14 @@ export const silentSignInThunk = createAsyncThunk<void, void, { state: RootState
       const newTokenIsExpired = authService.authTokenHasExpired(credentials.photosToken);
       if (newTokenIsExpired) throw new Error('New token is expired');
 
-      const tokenIsExpired = authService.authTokenHasExpired(credentials.accessToken);
-      if (tokenIsExpired) throw new Error('Token is expired');
+      SdkManager.init({ newToken: credentials.photosToken });
 
-      SdkManager.init({
-        token: credentials.accessToken,
-        newToken: credentials.photosToken,
-      });
+      await asyncStorageService.deleteItem(AsyncStorageKey.Token);
 
       await syncNativeCredentials(credentials.photosToken, credentials.user);
 
       dispatch(
         authActions.setSignInData({
-          token: credentials.accessToken,
           photosToken: credentials.photosToken,
           user: credentials.user,
         }),
@@ -133,24 +123,14 @@ export const silentSignInThunk = createAsyncThunk<void, void, { state: RootState
 );
 
 export const signInThunk = createAsyncThunk<
-  { token: string; photosToken: string; user: UserSettings },
-  { user: UserSettings; token: string; newToken: string },
+  { photosToken: string; user: UserSettings },
+  { user: UserSettings; newToken: string },
   { state: RootState }
 >('auth/signIn', async (payload, { dispatch }) => {
-  SdkManager.init({
-    token: payload.token,
-    newToken: payload.newToken,
-  });
-
-  // Set the new SDK tokens
-  SdkManager.setApiSecurity({
-    token: payload.token,
-    newToken: payload.newToken,
-  });
+  SdkManager.init({ newToken: payload.newToken });
 
   const userToSave = ensureRootFolderUuid(payload.user);
 
-  await asyncStorageService.saveItem(AsyncStorageKey.Token, payload.token);
   await asyncStorageService.saveItem(AsyncStorageKey.PhotosToken, payload.newToken); // Photos access token
   await asyncStorageService.saveItem(AsyncStorageKey.User, JSON.stringify(userToSave));
   // Reset this, in case we logged out during the pull process
@@ -160,7 +140,6 @@ export const signInThunk = createAsyncThunk<
 
   dispatch(
     authActions.setSignInData({
-      token: payload.token,
       photosToken: payload.newToken,
       user: userToSave,
     }),
@@ -171,7 +150,6 @@ export const signInThunk = createAsyncThunk<
   authService.emitLoginEvent();
   return {
     user: userToSave,
-    token: payload.token,
     photosToken: payload.newToken,
   };
 });
@@ -193,7 +171,6 @@ export const refreshTokensThunk = createAsyncThunk<void, void, { state: RootStat
         return;
       }
       logger.info('Auth tokens refreshed');
-      await asyncStorageService.saveItem(AsyncStorageKey.Token, refreshed.token);
       await asyncStorageService.saveItem(AsyncStorageKey.PhotosToken, refreshed.newToken);
 
       // Get the current credentials
@@ -202,15 +179,11 @@ export const refreshTokensThunk = createAsyncThunk<void, void, { state: RootStat
       await syncNativeCredentials(refreshed.newToken, credentials.user);
 
       // Pass the new tokens to the SdkManager
-      SdkManager.init({
-        token: credentials.accessToken,
-        newToken: credentials.photosToken,
-      });
+      SdkManager.init({ newToken: credentials.photosToken });
 
       // Set the new SignIn data
       dispatch(
         authActions.setSignInData({
-          token: credentials.accessToken,
           photosToken: credentials.photosToken,
           user: credentials.user,
         }),
@@ -392,14 +365,13 @@ export const changePasswordThunk = createAsyncThunk<void, { newPassword: string 
   async ({ newPassword }, { dispatch, getState }) => {
     const { sessionPassword } = getState().auth;
     if (!sessionPassword) throw new Error('No session password found');
-    const { token, newToken, encryptedPrivateKeys } = await authService.doChangePassword({
+    const { newToken, encryptedPrivateKeys } = await authService.doChangePassword({
       password: sessionPassword,
       newPassword: newPassword,
     });
 
-    if (!token || !newToken) throw new Error('No tokens found, this is fatal');
+    if (!newToken) throw new Error('No tokens found, this is fatal');
 
-    await asyncStorageService.saveItem(AsyncStorageKey.Token, token);
     await asyncStorageService.saveItem(AsyncStorageKey.PhotosToken, newToken);
     const user = getState().auth.user;
     if (!user) throw new Error('No user found, this is fatal');
@@ -414,14 +386,10 @@ export const changePasswordThunk = createAsyncThunk<void, { newPassword: string 
 
     await asyncStorageService.saveItem(AsyncStorageKey.User, JSON.stringify(userWithReEncryptedKeys));
 
-    SdkManager.setApiSecurity({
-      token,
-      newToken,
-    });
+    SdkManager.init({ newToken });
 
     dispatch(
       authActions.setSignInData({
-        token: token,
         photosToken: newToken,
         user: userWithReEncryptedKeys,
       }),
@@ -437,10 +405,9 @@ export const authSlice = createSlice({
     resetState(state) {
       Object.assign(state, initialState);
     },
-    setSignInData: (state, action: PayloadAction<{ token: string; photosToken: string; user: UserSettings }>) => {
+    setSignInData: (state, action: PayloadAction<{ photosToken: string; user: UserSettings }>) => {
       state.loggedIn = true;
       state.user = action.payload.user;
-      state.token = action.payload.token;
       state.photosToken = action.payload.photosToken;
     },
 
@@ -449,9 +416,6 @@ export const authSlice = createSlice({
     },
     updateUser(state, action: PayloadAction<Partial<UserSettings>>) {
       state.user && Object.assign(state.user, action.payload);
-    },
-    setToken(state, action: PayloadAction<string>) {
-      state.token = action.payload;
     },
     setSessionPassword(state, action: PayloadAction<string | undefined>) {
       state.sessionPassword = action.payload;
@@ -466,10 +430,9 @@ export const authSlice = createSlice({
     builder
       .addCase(signInThunk.pending, () => undefined)
       .addCase(signInThunk.fulfilled, (state, action) => {
-        const { photosToken, token, user } = action.payload;
+        const { photosToken, user } = action.payload;
 
         state.loggedIn = true;
-        state.token = token;
         state.photosToken = photosToken;
         state.user = user;
       })
@@ -485,7 +448,6 @@ export const authSlice = createSlice({
       .addCase(signOutThunk.fulfilled, (state) => {
         state.loggedIn = false;
         state.user = undefined;
-        state.token = '';
         state.photosToken = '';
       })
       .addCase(signOutThunk.rejected, () => undefined);

@@ -42,7 +42,6 @@ describe('AuthService.refreshAuthToken', () => {
       ok: true,
       json: async () => ({
         newToken: 'new-token-123',
-        token: 'token-456',
         user: { email: 'test@example.com' },
       }),
     };
@@ -53,7 +52,6 @@ describe('AuthService.refreshAuthToken', () => {
 
     expect(result).toEqual({
       newToken: 'new-token-123',
-      token: 'token-456',
       user: { email: 'test@example.com' },
     });
     expect(global.fetch).toHaveBeenCalledTimes(1);
@@ -69,7 +67,6 @@ describe('AuthService.refreshAuthToken', () => {
       ok: true,
       json: async () => ({
         newToken: 'new-token-retry',
-        token: 'token-retry',
         user: { email: 'test@example.com' },
       }),
     };
@@ -84,7 +81,6 @@ describe('AuthService.refreshAuthToken', () => {
 
     expect(result).toEqual({
       newToken: 'new-token-retry',
-      token: 'token-retry',
       user: { email: 'test@example.com' },
     });
     expect(global.fetch).toHaveBeenCalledTimes(2);
