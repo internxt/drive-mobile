@@ -10,6 +10,7 @@ RCT_EXTERN_METHOD(
 
 RCT_EXTERN_METHOD(
   exportLivePhotoComponents:(NSString *)localIdentifier
+  isNetworkAccessAllowed:(BOOL)isNetworkAccessAllowed
   resolver:(RCTPromiseResolveBlock)resolver
   rejecter:(RCTPromiseRejectBlock)rejecter
 )

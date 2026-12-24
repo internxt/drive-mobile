@@ -8,7 +8,7 @@ interface BurstMember {
 
 interface PHBurstExportNative {
   getBurstRepresentativeIds(localIds: string[]): Promise<string[]>;
-  exportBurstMembers(representativeId: string): Promise<{ members: BurstMember[] }>;
+  exportBurstMembers(representativeId: string, isNetworkAccessAllowed: boolean): Promise<{ members: BurstMember[] }>;
   saveBurst(memberPaths: string[]): Promise<void>;
 }
 
@@ -23,11 +23,12 @@ export const BurstNativeModule = {
     return nativeModule.getBurstRepresentativeIds(localIds);
   },
 
-  exportBurstMembers: async (representativeId: string): Promise<BurstMember[]> => {
+  /** When `shouldDownloadFromICloud` is false, throws if any member is only in iCloud. */
+  exportBurstMembers: async (representativeId: string, shouldDownloadFromICloud = true): Promise<BurstMember[]> => {
     if (!nativeModule) {
       return [];
     }
-    const result = await nativeModule.exportBurstMembers(representativeId);
+    const result = await nativeModule.exportBurstMembers(representativeId, shouldDownloadFromICloud);
     return result.members;
   },
 

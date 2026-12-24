@@ -4,6 +4,19 @@ import PhotosUI
 import React
 import UIKit
 
+/// Error codes shared with JS by the photo export modules.
+enum PhotoExportErrorCode {
+  static let networkAccessRequired = "NETWORK_ACCESS_REQUIRED"
+
+  static func isNetworkAccessRequired(_ error: Error) -> Bool {
+    (error as? PHPhotosError)?.code == .networkAccessRequired
+  }
+
+  static func code(for error: Error, fallback: String) -> String {
+    isNetworkAccessRequired(error) ? networkAccessRequired : fallback
+  }
+}
+
 @objc(PHAssetExport)
 class PHAssetExportModule: NSObject {
 
@@ -54,6 +67,7 @@ class PHAssetExportModule: NSObject {
   // metadata) is preserved, which is required to reconstruct the Live Photo pair on save.
   @objc func exportLivePhotoComponents(
     _ localIdentifier: String,
+    isNetworkAccessAllowed: Bool,
     resolver: @escaping RCTPromiseResolveBlock,
     rejecter: @escaping RCTPromiseRejectBlock
   ) {
@@ -84,7 +98,7 @@ class PHAssetExportModule: NSObject {
     }
 
     let options = PHAssetResourceRequestOptions()
-    options.isNetworkAccessAllowed = true
+    options.isNetworkAccessAllowed = isNetworkAccessAllowed
 
     let photoExt = (photoResource.originalFilename as NSString).pathExtension.lowercased()
     let photoDest = FileManager.default.temporaryDirectory
@@ -93,7 +107,7 @@ class PHAssetExportModule: NSObject {
     PHAssetResourceManager.default().writeData(for: photoResource, toFile: photoDest, options: options) { photoError in
       if let photoError = photoError {
         try? FileManager.default.removeItem(at: photoDest)
-        rejecter("PHOTO_EXPORT_FAILED", photoError.localizedDescription, photoError as NSError)
+        rejecter(PhotoExportErrorCode.code(for: photoError, fallback: "PHOTO_EXPORT_FAILED"), photoError.localizedDescription, photoError as NSError)
         return
       }
 
@@ -105,7 +119,8 @@ class PHAssetExportModule: NSObject {
         if let videoError = videoError {
           // Clean up the already-written photo before rejecting
           try? FileManager.default.removeItem(at: photoDest)
-          rejecter("VIDEO_EXPORT_FAILED", videoError.localizedDescription, videoError as NSError)
+          try? FileManager.default.removeItem(at: videoDest)
+          rejecter(PhotoExportErrorCode.code(for: videoError, fallback: "VIDEO_EXPORT_FAILED"), videoError.localizedDescription, videoError as NSError)
           return
         }
 
