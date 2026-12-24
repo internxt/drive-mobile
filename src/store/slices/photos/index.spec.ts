@@ -31,11 +31,13 @@ import photosReducer, {
   runDiscoveryThunk,
   runFullCloudHistorySyncThunk,
   runUploadThunk,
+  setICloudDownloadEnabledThunk,
   setNetworkConditionThunk,
   signOutThunk,
   uploadAssetsManuallyThunk,
 } from './index';
 import { hasPhotosFeatureAccess } from './selectors';
+import { AssetOnlyInICloudError } from 'src/services/photos/errors';
 import { completeSyncForAsset } from './thunks/upload';
 
 jest.mock('src/services/NetworkMonitorService', () => ({
@@ -141,6 +143,8 @@ jest.mock('src/services/photos/database/photosLocalDB', () => ({
     markSyncedLivePhoto: jest.fn().mockResolvedValue(undefined),
     markSyncedBurst: jest.fn().mockResolvedValue(undefined),
     markError: jest.fn().mockResolvedValue(undefined),
+    markUploadBlocked: jest.fn().mockResolvedValue(undefined),
+    clearUploadBlocks: jest.fn().mockResolvedValue(undefined),
     getStatus: jest.fn().mockResolvedValue(null),
     getIncompleteBurstAssets: jest.fn().mockResolvedValue([]),
     getIncompleteLivePhotos: jest.fn().mockResolvedValue([]),
@@ -233,6 +237,7 @@ describe('photos slice', () => {
     mockPhotosLocalDB.markSynced.mockResolvedValue(undefined);
     mockPhotosLocalDB.markSyncedBurst.mockResolvedValue(undefined);
     mockPhotosLocalDB.markError.mockResolvedValue(undefined);
+    mockPhotosLocalDB.clearUploadBlocks.mockResolvedValue(undefined);
     mockPhotosLocalDB.getIncompleteBurstAssets.mockResolvedValue([]);
     mockPhotosLocalDB.getIncompleteLivePhotos.mockResolvedValue([]);
     mockPhotosLocalDB.resetPairedVideoAttempts.mockResolvedValue(undefined);
@@ -273,6 +278,7 @@ describe('photos slice', () => {
     const saved: PhotosState = {
       enabled: true,
       networkCondition: 'wifi-and-data',
+      isICloudDownloadEnabled: false,
       permissionStatus: 'granted',
       syncStatus: 'idle',
       isPaused: false,
@@ -299,6 +305,7 @@ describe('photos slice', () => {
 
     expect(store.getState().photos.enabled).toBe(true);
     expect(store.getState().photos.networkCondition).toBe('wifi-and-data');
+    expect(store.getState().photos.isICloudDownloadEnabled).toBe(false);
     expect(store.getState().photos.permissionStatus).toBe('granted');
   });
 
@@ -1172,6 +1179,157 @@ describe('photos slice', () => {
 
       releaseManifestUpload();
       await signOutPromise;
+    });
+  });
+
+  describe('downloading from iCloud', () => {
+    const makeBackupStore = () => {
+      const store = makeStore();
+      store.dispatch(
+        photosSlice.actions.setState({
+          enabled: true,
+          permissionStatus: 'granted',
+          deviceId: 'device-1',
+          photosBucket: 'bucket-1',
+        }),
+      );
+      return store;
+    };
+
+    const failWithAssetOnlyInICloud = (beforeFailing?: () => void) => {
+      mockPhotosLocalDB.getPendingAssets.mockResolvedValueOnce([
+        {
+          assetId: 'a1',
+          status: 'pending',
+          remoteFileId: null,
+          pairedVideoRemoteFileId: null,
+          isBurst: false,
+          burstMemberCount: null,
+        },
+      ]);
+      mockUploadQueue.start.mockImplementationOnce(async (_jobs, _deviceId, _bucket, callbacks) => {
+        beforeFailing?.();
+        await callbacks.onAssetError?.('a1', new AssetOnlyInICloudError('a1'));
+      });
+    };
+
+    test('when the setting was never saved, then downloading from iCloud is on', async () => {
+      mockAsyncStorage.getItem.mockResolvedValueOnce(JSON.stringify({ enabled: true }));
+      const store = makeStore();
+
+      await store.dispatch(hydratePhotosStateThunk());
+
+      expect(store.getState().photos.isICloudDownloadEnabled).toBe(true);
+    });
+
+    test('when the user turns it off, then it is saved and no backup starts', async () => {
+      const store = makeBackupStore();
+
+      await store.dispatch(setICloudDownloadEnabledThunk(false));
+      await flushAsyncWork();
+
+      expect(getPersistedState().isICloudDownloadEnabled).toBe(false);
+      expect(mockPhotosLocalDB.clearUploadBlocks).not.toHaveBeenCalled();
+      expect(mockScanner.scanAll).not.toHaveBeenCalled();
+    });
+
+    test('when the user turns it back on, then the assets on hold are released and a backup starts', async () => {
+      const store = makeBackupStore();
+      store.dispatch(photosSlice.actions.setICloudDownloadEnabled(false));
+
+      await store.dispatch(setICloudDownloadEnabledThunk(true));
+      await flushAsyncWork();
+
+      expect(getPersistedState().isICloudDownloadEnabled).toBe(true);
+      expect(mockPhotosLocalDB.clearUploadBlocks).toHaveBeenCalledWith('icloud_only');
+      expect(mockScanner.scanAll).toHaveBeenCalled();
+    });
+
+    test('when it is turned back on during a backup, then the next backup waits for the current one to end', async () => {
+      const store = makeBackupStore();
+      mockUploadQueue.beginCycle();
+
+      const settingChange = store.dispatch(setICloudDownloadEnabledThunk(true));
+      await flushAsyncWork();
+      expect(mockScanner.scanAll).not.toHaveBeenCalled();
+
+      mockUploadQueue.endCycle();
+      await settingChange;
+      await flushAsyncWork();
+      expect(mockScanner.scanAll).toHaveBeenCalled();
+    });
+
+    test('when an asset is only in iCloud and downloading is off, then it is put on hold instead of marked as failed', async () => {
+      const store = makeBackupStore();
+      store.dispatch(photosSlice.actions.setICloudDownloadEnabled(false));
+      failWithAssetOnlyInICloud();
+
+      await store.dispatch(runUploadThunk());
+
+      expect(mockPhotosLocalDB.markUploadBlocked).toHaveBeenCalledWith('a1', 'icloud_only');
+      expect(mockPhotosLocalDB.markError).not.toHaveBeenCalled();
+      expect(store.getState().photos.syncStatus).toBe('synced');
+    });
+
+    test('when downloading is turned on while an asset is being read, then that asset is not put on hold', async () => {
+      const store = makeBackupStore();
+      store.dispatch(photosSlice.actions.setICloudDownloadEnabled(false));
+      failWithAssetOnlyInICloud(() => store.dispatch(photosSlice.actions.setICloudDownloadEnabled(true)));
+
+      await store.dispatch(runUploadThunk());
+
+      expect(mockPhotosLocalDB.markUploadBlocked).not.toHaveBeenCalled();
+      expect(mockPhotosLocalDB.markError).not.toHaveBeenCalled();
+    });
+
+    test('when the app starts, then the assets on hold are checked again', async () => {
+      await makeStore().dispatch(hydratePhotosStateThunk());
+
+      expect(mockPhotosLocalDB.clearUploadBlocks).toHaveBeenCalledWith('icloud_only');
+    });
+
+    test('when the assets on hold cannot be released at start, then the saved settings are still loaded', async () => {
+      mockPhotosLocalDB.clearUploadBlocks.mockRejectedValueOnce(new Error('database error'));
+      mockAsyncStorage.getItem.mockResolvedValueOnce(JSON.stringify({ enabled: true }));
+      const store = makeStore();
+
+      await store.dispatch(hydratePhotosStateThunk());
+
+      expect(store.getState().photos.enabled).toBe(true);
+    });
+
+    test('when a backup runs, then every upload step follows the current value of the setting', async () => {
+      const store = makeBackupStore();
+      failWithAssetOnlyInICloud();
+      mockPhotosLocalDB.getIncompleteLivePhotos.mockResolvedValueOnce([
+        {
+          assetId: 'live-photo-1',
+          pairedVideoRemoteFileId: null,
+          fileName: null,
+          creationTime: 1,
+          modificationTime: 1,
+        },
+      ]);
+
+      await store.dispatch(runUploadThunk());
+
+      const settingReaders = [
+        mockRetryIncompleteBursts.mock.lastCall[0].getShouldDownloadFromICloud,
+        mockUploadQueue.start.mock.lastCall?.[3].getShouldDownloadFromICloud,
+        mockRetryIncompleteLivePhotos.mock.lastCall[0].getShouldDownloadFromICloud,
+      ];
+      store.dispatch(photosSlice.actions.setICloudDownloadEnabled(false));
+      expect(settingReaders.map((readSetting) => readSetting?.())).toEqual([false, false, false]);
+      store.dispatch(photosSlice.actions.setICloudDownloadEnabled(true));
+      expect(settingReaders.map((readSetting) => readSetting?.())).toEqual([true, true, true]);
+    });
+
+    test('when the user forces a refresh, then the assets on hold are checked again', async () => {
+      const store = makeBackupStore();
+
+      await store.dispatch(forceRefreshThunk());
+
+      expect(mockPhotosLocalDB.clearUploadBlocks).toHaveBeenCalledWith('icloud_only');
     });
   });
 

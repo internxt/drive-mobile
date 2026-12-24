@@ -1,5 +1,6 @@
 import { configureStore } from '@reduxjs/toolkit';
 import { render } from '@testing-library/react-native';
+import { Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Provider } from 'react-redux';
 
@@ -55,7 +56,7 @@ const renderSettingsScreen = ({
   const store = configureStore({
     reducer: {
       payments: () => ({ subscription: { type: 'free' }, photosAccess: hasPhotosAccess }),
-      photos: () => ({ enabled: isBackupEnabled, networkCondition: 'wifi' }),
+      photos: () => ({ enabled: isBackupEnabled, networkCondition: 'wifi', isICloudDownloadEnabled: true }),
       storage: () => ({ limit: 1 }),
       drive: () => ({ usage: 0 }),
       auth: () => ({ user: { name: 'Test', lastname: 'User', email: 'user@example.com' } }),
@@ -104,5 +105,39 @@ describe('Turning on the photos backup from the settings', () => {
     const screen = renderSettingsScreen({ hasPhotosAccess: false, isBackupEnabled: true });
 
     expect(screen.getByLabelText(strings.screens.SettingsScreen.photos.backupTitle).props.disabled).toBe(false);
+  });
+});
+
+describe('Choosing whether photos are downloaded from iCloud', () => {
+  const findSwitch = (screen: ReturnType<typeof renderSettingsScreen>) =>
+    screen.queryByLabelText(strings.screens.SettingsScreen.photos.iCloudDownloadTitle);
+
+  beforeEach(() => {
+    jest.spyOn(appService, 'isPhotosEnabled', 'get').mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('when the backup is on, then the switch is on by default and can be used', () => {
+    const iCloudSwitch = findSwitch(renderSettingsScreen({ hasPhotosAccess: true, isBackupEnabled: true }));
+
+    expect(iCloudSwitch?.props.value).toBe(true);
+    expect(iCloudSwitch?.props.disabled).toBe(false);
+  });
+
+  test('when the backup is off, then the switch cannot be used', () => {
+    const iCloudSwitch = findSwitch(renderSettingsScreen({ hasPhotosAccess: true }));
+
+    expect(iCloudSwitch?.props.disabled).toBe(true);
+  });
+
+  test('when the device is not an iPhone, then the switch is not shown', () => {
+    const platform = jest.replaceProperty(Platform, 'OS', 'android');
+
+    expect(findSwitch(renderSettingsScreen({ hasPhotosAccess: true, isBackupEnabled: true }))).toBeNull();
+
+    platform.restore();
   });
 });

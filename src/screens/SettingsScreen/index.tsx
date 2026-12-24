@@ -30,7 +30,7 @@ import { useScreenProtection } from '../../hooks/useScreenProtection';
 import appService from '../../services/AppService';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { authSelectors } from '../../store/slices/auth';
-import { disableBackupThunk, setNetworkConditionThunk } from '../../store/slices/photos';
+import { disableBackupThunk, setICloudDownloadEnabledThunk, setNetworkConditionThunk } from '../../store/slices/photos';
 import { hasPhotosFeatureAccess } from '../../store/slices/photos/selectors';
 import { uiActions } from '../../store/slices/ui';
 import { SettingsScreenProps } from '../../types/navigation';
@@ -56,6 +56,7 @@ function SettingsScreen({ navigation }: SettingsScreenProps<'SettingsHome'>): JS
   const photosEnabled = useAppSelector((state) => state.photos.enabled);
   const hasPhotosAccess = useAppSelector(hasPhotosFeatureAccess);
   const networkCondition = useAppSelector((state) => state.photos.networkCondition);
+  const isICloudDownloadEnabled = useAppSelector((state) => state.photos.isICloudDownloadEnabled);
   const usagePercent = useAppSelector(storageSelectors.usagePercent);
   const profileAvatar = useProfileAvatar();
   const userFullName = useAppSelector(authSelectors.userFullName);
@@ -79,6 +80,10 @@ function SettingsScreen({ navigation }: SettingsScreenProps<'SettingsHome'>): JS
 
   const handlePhotosMobileDataToggle = () => {
     dispatch(setNetworkConditionThunk(networkCondition === 'wifi-and-data' ? 'wifi-only' : 'wifi-and-data'));
+  };
+
+  const handleICloudDownloadToggle = (isEnabled: boolean) => {
+    dispatch(setICloudDownloadEnabledThunk(isEnabled));
   };
 
   const onAccountPressed = () => {
@@ -400,6 +405,41 @@ function SettingsScreen({ navigation }: SettingsScreenProps<'SettingsHome'>): JS
                     ),
                     onPress: undefined,
                   },
+                  ...(Platform.OS === 'ios'
+                    ? [
+                        {
+                          key: 'photos-icloud-download',
+                          template: (
+                            <View
+                              className="flex-row items-center px-4 py-3"
+                              style={!photosEnabled && { opacity: 0.4 }}
+                            >
+                              <View className="flex-1 mr-3">
+                                <AppText className="text-lg">
+                                  {strings.screens.SettingsScreen.photos.iCloudDownloadTitle}
+                                </AppText>
+                                <AppText className="text-xs mt-0.5" style={{ color: getColor('text-gray-40') }}>
+                                  {strings.screens.SettingsScreen.photos.iCloudDownloadDescription}
+                                </AppText>
+                              </View>
+                              <AppSwitch
+                                trackColor={{
+                                  false: getColor('text-gray-20'),
+                                  true: getColor('text-primary'),
+                                }}
+                                thumbColor={isICloudDownloadEnabled ? getColor('text-white') : getColor('text-gray-40')}
+                                ios_backgroundColor={getColor('text-gray-20')}
+                                value={isICloudDownloadEnabled}
+                                disabled={!photosEnabled}
+                                onValueChange={handleICloudDownloadToggle}
+                                accessibilityLabel={strings.screens.SettingsScreen.photos.iCloudDownloadTitle}
+                              />
+                            </View>
+                          ),
+                          onPress: undefined,
+                        },
+                      ]
+                    : []),
                 ]}
               />
             )}
