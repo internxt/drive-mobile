@@ -32,6 +32,7 @@ import {
 } from '../../../../services/drive/folder/folderTraversal.service';
 import { folderUploadService } from '../../../../services/drive/folder/folderUpload.service';
 import { folderUploadCancellationService } from '../../../../services/drive/folder/folderUploadCancellation.service';
+import { AbortError } from '../../../../network/errors';
 import { MAX_SIZE_FOR_SINGLE_UPLOAD } from '../../../../network/uploadLimits';
 import { buildFolderUploadTempFileName } from '../../../../services/drive/folder/utils/buildFolderUploadTempFileName';
 import { getFolderUploadRequiredSpace } from '../../../../services/drive/folder/utils/getFolderUploadRequiredSpace';
@@ -82,7 +83,7 @@ const uploadFolderFileIOS = async (
   }
 };
 
-const uploadFolderFileAndroid = async (
+export const uploadFolderFileAndroid = async (
   fileNode: FolderTreeNode,
   parentUuid: string,
   signal: AbortSignal,
@@ -96,7 +97,9 @@ const uploadFolderFileAndroid = async (
   const tempUri = fileSystemService.pathToUri(tempPath);
   try {
     await StorageAccessFramework.copyAsync({ from: fileNode.uri, to: tempUri });
-    if (signal.aborted) return;
+    if (signal.aborted) {
+      throw new AbortError();
+    }
     await uploadAndCreateFileEntry(
       tempPath,
       plainName,
