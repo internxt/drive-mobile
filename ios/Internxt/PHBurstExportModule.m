@@ -10,6 +10,7 @@ RCT_EXTERN_METHOD(
 
 RCT_EXTERN_METHOD(
   exportBurstMembers:(NSString *)representativeId
+  isNetworkAccessAllowed:(BOOL)isNetworkAccessAllowed
   resolver:(RCTPromiseResolveBlock)resolver
   rejecter:(RCTPromiseRejectBlock)rejecter
 )

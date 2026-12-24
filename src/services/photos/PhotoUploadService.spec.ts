@@ -10,6 +10,7 @@ import { isThumbnailSupported } from 'src/services/common/media/thumbnail.consta
 import { generateThumbnail } from 'src/services/common/media/thumbnail.generation';
 import { uploadService } from 'src/services/common/network/upload/upload.service';
 import { photoBackupFolders } from './PhotoBackupFolders';
+import { AssetOnlyInICloudError } from './errors';
 import { exportLivePhotoComponents } from './LivePhotoNativeModule';
 import { PhotoUploadService, uploadCurrentPairedVideo } from './PhotoUploadService';
 
@@ -675,5 +676,59 @@ describe('uploading the current video of a Live Photo', () => {
     await expect(
       uploadCurrentPairedVideo({ ...videoParams, existingPairedVideoRemoteFileId: 'video-uuid' }),
     ).rejects.toBeInstanceOf(AbortError);
+  });
+});
+
+describe('backing up assets that are only in iCloud while downloading from iCloud is turned off', () => {
+  const uploadWithoutDownloading = (asset: MediaLibrary.Asset) =>
+    PhotoUploadService.upload(asset, DEVICE_ID, PHOTOS_BUCKET, { shouldDownloadFromICloud: false });
+  const replaceWithoutDownloading = (asset: MediaLibrary.Asset) =>
+    PhotoUploadService.replace(asset, 'existing-uuid', DEVICE_ID, PHOTOS_BUCKET, { shouldDownloadFromICloud: false });
+  const makeICloudAsset = () => makeAsset({ uri: 'ph://asset-1' });
+  const makeLivePhoto = () => makeAsset({ uri: 'ph://asset-1', mediaSubtypes: ['livePhoto'] });
+
+  test.each([
+    ['a new photo', uploadWithoutDownloading],
+    ['an edited photo', replaceWithoutDownloading],
+  ])('when %s is only in iCloud, then it is reported as such and nothing is uploaded', async (_, backUp) => {
+    mockGetAssetInfoAsync.mockResolvedValue({ localUri: undefined, isNetworkAsset: true });
+
+    await expect(backUp(makeICloudAsset())).rejects.toBeInstanceOf(AssetOnlyInICloudError);
+
+    expect(mockGetAssetInfoAsync).toHaveBeenCalledWith('asset-1', { shouldDownloadFromNetwork: false });
+    expect(mockUploadFile).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a new Live Photo', uploadWithoutDownloading],
+    ['an edited Live Photo', replaceWithoutDownloading],
+  ])('when part of %s is only in iCloud, then it is not uploaded as a still photo', async (_, backUp) => {
+    mockExportLivePhotoComponents.mockRejectedValueOnce(
+      Object.assign(new Error('network access required'), { code: 'NETWORK_ACCESS_REQUIRED' }),
+    );
+
+    await expect(backUp(makeLivePhoto())).rejects.toBeInstanceOf(AssetOnlyInICloudError);
+
+    expect(mockUploadFile).not.toHaveBeenCalled();
+  });
+
+  test('when the photo is on the device, then it is uploaded', async () => {
+    const uploadedPhoto = await uploadWithoutDownloading(makeAsset());
+
+    expect(uploadedPhoto.photoUuid).toBe('drive-file-uuid');
+  });
+
+  test('when iOS gives a local file of a photo whose original is in iCloud, then that file is uploaded', async () => {
+    mockGetAssetInfoAsync.mockResolvedValue({ localUri: 'file:///var/mobile/photo.jpg', isNetworkAsset: true });
+
+    const uploadedPhoto = await uploadWithoutDownloading(makeICloudAsset());
+
+    expect(uploadedPhoto.photoUuid).toBe('drive-file-uuid');
+  });
+
+  test('when the original cannot be read for another reason, then it is not reported as being only in iCloud', async () => {
+    mockGetAssetInfoAsync.mockResolvedValue({ localUri: undefined, isNetworkAsset: false });
+
+    await expect(uploadWithoutDownloading(makeICloudAsset())).rejects.not.toBeInstanceOf(AssetOnlyInICloudError);
   });
 });

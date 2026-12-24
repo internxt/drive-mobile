@@ -16,6 +16,14 @@ export class FileAlreadyExistsError extends Error {
   }
 }
 
+/** The original is only in iCloud and downloading it is not allowed. */
+export class AssetOnlyInICloudError extends Error {
+  constructor(assetId: string) {
+    super(`Asset ${assetId} is only in iCloud and downloading from iCloud is turned off`);
+    this.name = 'AssetOnlyInICloudError';
+  }
+}
+
 /** A failed upload to the bucket, with the HTTP status of the original error when it had one. */
 export class BucketUploadError extends Error {
   constructor(

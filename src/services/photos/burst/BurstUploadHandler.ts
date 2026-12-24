@@ -6,7 +6,8 @@ import asyncStorageService from 'src/services/AsyncStorageService';
 import { logger } from 'src/services/common';
 import { stripFileUri } from 'src/services/common/uri/uriHelpers';
 import fileSystemService from 'src/services/FileSystemService';
-import { photosLocalDB } from '../database/photosLocalDB';
+import { photosLocalDB, UploadBlockReason } from '../database/photosLocalDB';
+import { getExportBlockReason, isBlockReasonCurrent } from '../nativeExportErrors';
 import { photoBackupFolders } from '../PhotoBackupFolders';
 import { PhotoUploadEvent, UploadCredentials } from '../PhotoUploadService';
 import { splitFileNameAndExtension } from '../PhotoUploadService.utils';
@@ -40,6 +41,8 @@ interface MaybeUploadMembersParams {
   signal?: AbortSignal;
   uploadMember: (params: UploadMemberParams) => Promise<string>;
   onEvent?: (event: PhotoUploadEvent) => void;
+  shouldDownloadFromICloud?: boolean;
+  onUploadBlocked?: (blockReason: UploadBlockReason) => Promise<void>;
 }
 
 /**
@@ -61,13 +64,21 @@ export const uploadBurstMembers = async (params: MaybeUploadMembersParams): Prom
     signal,
     uploadMember,
     onEvent,
+    shouldDownloadFromICloud = true,
+    onUploadBlocked,
   } = params;
 
   logger.info(`[BurstUpload] exportBurstMembers start — assetId=${assetId}`);
   let members: BurstMember[];
   try {
-    members = await BurstNativeModule.exportBurstMembers(assetId);
+    members = await BurstNativeModule.exportBurstMembers(assetId, shouldDownloadFromICloud);
   } catch (err) {
+    const blockReason = getExportBlockReason(err, shouldDownloadFromICloud);
+    if (blockReason) {
+      logger.info(`[BurstUpload] assetId=${assetId} has members that have to wait: ${blockReason}`);
+      await onUploadBlocked?.(blockReason);
+      return null;
+    }
     logger.error(`[BurstUpload] exportBurstMembers threw — assetId=${assetId}: ${err}`);
     return null;
   }
@@ -142,8 +153,9 @@ export const retryIncompleteBursts = async (params: {
   signal?: AbortSignal;
   uploadMember: (params: UploadMemberParams) => Promise<string>;
   onBurstEvent?: (assetId: string, event: PhotoUploadEvent) => void;
+  getShouldDownloadFromICloud?: () => boolean;
 }): Promise<number> => {
-  const { deviceId, photosBucket, signal, uploadMember } = params;
+  const { deviceId, photosBucket, signal, uploadMember, getShouldDownloadFromICloud = () => true } = params;
 
   const incompleteBursts = await photosLocalDB.getIncompleteBurstAssets();
   if (incompleteBursts.length === 0) {
@@ -172,6 +184,12 @@ export const retryIncompleteBursts = async (params: {
         signal,
         uploadMember,
         onEvent: (event) => params.onBurstEvent?.(burst.assetId, event),
+        shouldDownloadFromICloud: getShouldDownloadFromICloud(),
+        onUploadBlocked: async (blockReason) => {
+          if (isBlockReasonCurrent(blockReason, getShouldDownloadFromICloud())) {
+            await photosLocalDB.markIncompleteBackupBlocked(burst.assetId, blockReason);
+          }
+        },
       });
 
       if (result) {
@@ -210,6 +228,7 @@ export const uploadBurstMembersIfBurst = async (params: {
   signal?: AbortSignal;
   uploadMember: (params: UploadMemberParams) => Promise<string>;
   onEvent?: (event: PhotoUploadEvent) => void;
+  shouldDownloadFromICloud?: boolean;
 }): Promise<BurstUploadResult | undefined> => {
   if (Platform.OS !== 'ios') {
     return undefined;
@@ -237,6 +256,7 @@ export const uploadBurstMembersForExistingRepresentative = async (params: {
   signal?: AbortSignal;
   uploadMember: (params: UploadMemberParams) => Promise<string>;
   onEvent?: (event: PhotoUploadEvent) => void;
+  shouldDownloadFromICloud?: boolean;
 }): Promise<BurstUploadResult | undefined> => {
   const { asset, deviceId, photosBucket, signal, uploadMember } = params;
 
@@ -266,6 +286,7 @@ export const uploadBurstMembersForExistingRepresentative = async (params: {
     signal,
     uploadMember,
     onEvent: params.onEvent,
+    shouldDownloadFromICloud: params.shouldDownloadFromICloud,
   });
   return result ?? undefined;
 };
