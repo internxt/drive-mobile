@@ -12,9 +12,9 @@ import { uploadService } from 'src/services/common/network/upload/upload.service
 import fileSystemService from 'src/services/FileSystemService';
 import { logger } from '../common';
 import { uploadBurstMembersForExistingRepresentative, uploadBurstMembersIfBurst } from './burst/BurstUploadHandler';
-import { AssetOnlyInICloudError, BucketUploadError, FileAlreadyExistsError } from './errors';
+import { AssetOnlyInICloudError, BucketUploadError, DeviceStorageFullError, FileAlreadyExistsError } from './errors';
 import { getPairedVideoPlainNameFromPhoto, isLivePhotoAsset } from './livePhoto.constants';
-import { exportLivePhotoComponents } from './LivePhotoNativeModule';
+import { downloadOriginal, exportLivePhotoComponents } from './LivePhotoNativeModule';
 import { getExportBlockReason } from './nativeExportErrors';
 import { photoBackupFolders } from './PhotoBackupFolders';
 import { photoMediaLibraryService } from './PhotoMediaLibraryService';
@@ -78,7 +78,10 @@ interface UploadOptions {
   onProgress?: (ratio: number) => void;
   signal?: AbortSignal;
   onEvent?: (event: PhotoUploadEvent) => void;
-  /** iOS only. When false, an asset that is only in iCloud throws `AssetOnlyInICloudError`. Defaults to true. */
+  /**
+   * iOS only. When false, an asset that is only in iCloud throws `AssetOnlyInICloudError`. When true, it throws
+   * `DeviceStorageFullError` if it doesn't fit in the device. Defaults to true.
+   */
   shouldDownloadFromICloud?: boolean;
 }
 
@@ -92,6 +95,9 @@ const throwIfUploadIsBlocked = (assetId: string, error: unknown, wasDownloadAllo
   if (blockReason === 'icloud_only') {
     throw new AssetOnlyInICloudError(assetId);
   }
+  if (blockReason === 'device_storage') {
+    throw new DeviceStorageFullError(assetId);
+  }
 };
 
 const resolveLocalPath = async (
@@ -99,11 +105,25 @@ const resolveLocalPath = async (
   shouldDownloadFromICloud: boolean,
 ): Promise<{ localPath: string; tempPath?: string; thumbnailUri?: string }> => {
   if (Platform.OS === 'ios') {
-    const assetInfo = await photoMediaLibraryService.getAssetInfo(asset.id, {
-      shouldDownloadFromNetwork: shouldDownloadFromICloud,
-    });
+    const readAssetInfo = () =>
+      photoMediaLibraryService.getAssetInfo(asset.id, { shouldDownloadFromNetwork: shouldDownloadFromICloud });
+    const isLocalFile = (uri: string | undefined) => !!uri && !uri.startsWith(ICLOUD_URI_SCHEME);
+
+    let assetInfo = await readAssetInfo();
+    if (shouldDownloadFromICloud && !isLocalFile(assetInfo.localUri ?? asset.uri)) {
+      // getAssetInfo resolves without a file when the download fails, so the reason has to be asked for.
+      try {
+        await downloadOriginal(asset.id);
+      } catch (downloadError) {
+        logger.warn(`[PhotoUploadService] ${asset.id} could not be downloaded from iCloud: ${downloadError}`);
+        throwIfUploadIsBlocked(asset.id, downloadError, shouldDownloadFromICloud);
+        throw downloadError;
+      }
+      assetInfo = await readAssetInfo();
+    }
+
     const rawUri = assetInfo.localUri ?? asset.uri;
-    if (!rawUri || rawUri.startsWith(ICLOUD_URI_SCHEME)) {
+    if (!isLocalFile(rawUri)) {
       if (!shouldDownloadFromICloud && assetInfo.isNetworkAsset) {
         throw new AssetOnlyInICloudError(asset.id);
       }

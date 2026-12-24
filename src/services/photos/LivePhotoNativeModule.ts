@@ -6,12 +6,25 @@ interface LivePhotoComponents {
 }
 
 interface PHAssetExportNative {
+  downloadOriginal(localIdentifier: string): Promise<void>;
   exportLivePhotoComponents(localIdentifier: string, isNetworkAccessAllowed: boolean): Promise<LivePhotoComponents>;
   saveLivePhoto(photoPath: string, videoPath: string): Promise<void>;
 }
 
 const nativeModule: PHAssetExportNative | null =
   Platform.OS === 'ios' ? (NativeModules.PHAssetExport as PHAssetExportNative) : null;
+
+/**
+ * Asks iOS to download the original of a photo or video from iCloud.
+ *
+ * @throws The reason why iOS could not download it, or if called on Android.
+ */
+export const downloadOriginal = async (localIdentifier: string): Promise<void> => {
+  if (!nativeModule) {
+    throw new Error('downloadOriginal is only available on iOS');
+  }
+  return nativeModule.downloadOriginal(localIdentifier);
+};
 
 /**
  * Exports both components of an iOS Live Photo (photo + paired .mov) as raw resource bytes.

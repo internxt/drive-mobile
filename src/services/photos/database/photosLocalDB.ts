@@ -77,7 +77,7 @@ interface CloudAssetRow {
 
 export type AssetSyncStatus = 'pending' | 'pending_edit' | 'synced' | 'error' | 'deleted' | 'cloud_deleted';
 export type PairedVideoStatus = 'synced' | 'error' | 'outdated';
-export type UploadBlockReason = 'icloud_only';
+export type UploadBlockReason = 'icloud_only' | 'device_storage';
 
 export interface AssetSyncEntry {
   assetId: string;
