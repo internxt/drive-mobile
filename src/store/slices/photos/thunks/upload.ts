@@ -182,6 +182,12 @@ const isAbortSignalError = (error: Error): boolean => error.name === AbortError.
 
 type UploadThunkDispatch = ThunkDispatch<RootState, unknown, AnyAction>;
 
+/** Updates how many assets failed to upload and how many are on hold because they are only in iCloud. */
+export const refreshNotUploadedCounts = async (dispatch: UploadThunkDispatch): Promise<void> => {
+  dispatch(photosSlice.actions.setAssetUploadErroredCount(await photosLocalDB.getAssetUploadErroredCount()));
+  dispatch(photosSlice.actions.setICloudOnlyAssetCount(await photosLocalDB.getUploadBlockedCount('icloud_only')));
+};
+
 const finishAssetUpload = async (
   dispatch: UploadThunkDispatch,
   assetId: string,
@@ -450,7 +456,7 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
       }
       dispatch(photosSlice.actions.setSyncStatus(finalIsPaused || finalDisabledReason !== null ? 'paused' : 'synced'));
       dispatch(photosSlice.actions.clearUploadProgress());
-      dispatch(photosSlice.actions.setAssetUploadErroredCount(await photosLocalDB.getAssetUploadErroredCount()));
+      await refreshNotUploadedCounts(dispatch);
 
       const hasUploadSomeAssets = finalSessionUploadedAssets > 0;
       if (hasUploadSomeAssets) {
@@ -541,6 +547,7 @@ export const uploadAssetsManuallyThunk = createAsyncThunk<
     },
     signal,
   );
+  await refreshNotUploadedCounts(dispatch);
 
   if (uploadError) {
     throw uploadError;
