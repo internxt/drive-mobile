@@ -25,7 +25,12 @@ import { AsyncStorageKey } from 'src/types';
 import { logger } from '../../../services/common';
 import { RootState } from '../../index';
 import { hasPhotosFeatureAccess } from './selectors';
-import { evaluateNetworkPause, hasIncompleteBackupWork, runUploadThunk } from './thunks/upload';
+import {
+  evaluateNetworkPause,
+  hasIncompleteBackupWork,
+  refreshNotUploadedCounts,
+  runUploadThunk,
+} from './thunks/upload';
 export { uploadAssetsManuallyThunk } from './thunks/upload';
 export { runUploadThunk };
 
@@ -41,6 +46,11 @@ export type PhotoSyncStatus =
   | 'paused-no-connection'
   | 'error';
 export type PhotosDisabledReason = 'quota-exceeded' | 'plan-restricted' | null;
+
+export interface ICloudOnlyBannerDismissal {
+  dismissedAt: number;
+  assetCount: number;
+}
 
 export interface PhotosState {
   enabled: boolean;
@@ -65,6 +75,9 @@ export interface PhotosState {
   isFetchingCloudHistory: boolean;
   disabledReason: PhotosDisabledReason;
   assetUploadErroredCount: number;
+  iCloudOnlyAssetCount: number;
+  iCloudOnlyBannerDismissal: ICloudOnlyBannerDismissal | null;
+  isICloudOnlyBannerDismissedInSession: boolean;
 }
 
 const initialState: PhotosState = {
@@ -89,6 +102,9 @@ const initialState: PhotosState = {
   isFetchingCloudHistory: false,
   disabledReason: null,
   assetUploadErroredCount: 0,
+  iCloudOnlyAssetCount: 0,
+  iCloudOnlyBannerDismissal: null,
+  isICloudOnlyBannerDismissedInSession: false,
 };
 
 const persistPhotosSettings = async (state: PhotosState): Promise<void> => {
@@ -102,6 +118,7 @@ const persistPhotosSettings = async (state: PhotosState): Promise<void> => {
     photosBucket,
     totalAssetsUploaded,
     pendingBackupAssets,
+    iCloudOnlyBannerDismissal,
   } = state;
   await asyncStorageService.saveItem(
     AsyncStorageKey.PhotosSettings,
@@ -115,6 +132,7 @@ const persistPhotosSettings = async (state: PhotosState): Promise<void> => {
       photosBucket,
       totalAssetsUploaded,
       pendingBackupAssets,
+      iCloudOnlyBannerDismissal,
     }),
   );
 };
@@ -162,6 +180,7 @@ export const hydratePhotosStateThunk = createAsyncThunk<void, void, { state: Roo
           photosBucket,
           totalAssetsUploaded,
           pendingBackupAssets,
+          iCloudOnlyBannerDismissal,
         } = parsed;
         const stable = {
           enabled,
@@ -173,6 +192,7 @@ export const hydratePhotosStateThunk = createAsyncThunk<void, void, { state: Roo
           photosBucket,
           totalAssetsUploaded,
           pendingBackupAssets,
+          iCloudOnlyBannerDismissal,
         };
         const defined = Object.fromEntries(
           Object.entries(stable).filter(([, v]) => v !== undefined),
@@ -431,6 +451,7 @@ export const forceRefreshThunk = createAsyncThunk<void, void, { state: RootState
       );
       await dispatch(runUploadThunk()).unwrap();
     } else {
+      await refreshNotUploadedCounts(dispatch);
       logger.info('[ForceRefresh] Discovery complete — no pending assets');
     }
     logger.info('[ForceRefresh] Done');
@@ -468,7 +489,7 @@ export const runBackupCycleThunk = createAsyncThunk<void, void, { state: RootSta
     dispatch(runFullCloudHistorySyncThunk());
 
     await dispatch(runDiscoveryThunk());
-    dispatch(photosSlice.actions.setAssetUploadErroredCount(await photosLocalDB.getAssetUploadErroredCount()));
+    await refreshNotUploadedCounts(dispatch);
 
     const { isPaused, pendingBackupAssets } = getState().photos;
 
@@ -535,6 +556,14 @@ export const setICloudDownloadEnabledThunk = createAsyncThunk<void, boolean, { s
     await photosLocalDB.clearUploadBlocks('icloud_only');
     await PhotoUploadQueue.waitForCycleEnd();
     dispatch(runBackupCycleThunk());
+  },
+);
+
+export const dismissICloudOnlyBannerThunk = createAsyncThunk<void, void, { state: RootState }>(
+  'photos/dismissICloudOnlyBanner',
+  async (_, { getState, dispatch }) => {
+    dispatch(photosSlice.actions.dismissICloudOnlyBanner({ dismissedAt: Date.now() }));
+    await persistPhotosSettings(getState().photos);
   },
 );
 
@@ -629,6 +658,16 @@ export const photosSlice = createSlice({
     },
     setAssetUploadErroredCount: (state, action: PayloadAction<number>) => {
       state.assetUploadErroredCount = action.payload;
+    },
+    setICloudOnlyAssetCount: (state, action: PayloadAction<number>) => {
+      state.iCloudOnlyAssetCount = action.payload;
+    },
+    dismissICloudOnlyBanner: (state, action: PayloadAction<{ dismissedAt: number }>) => {
+      state.isICloudOnlyBannerDismissedInSession = true;
+      state.iCloudOnlyBannerDismissal = {
+        dismissedAt: action.payload.dismissedAt,
+        assetCount: state.iCloudOnlyAssetCount,
+      };
     },
     pauseForQuotaExceeded: (state) => {
       state.syncStatus = 'paused';

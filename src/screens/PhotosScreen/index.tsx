@@ -24,12 +24,14 @@ import { photoPermissionService } from '../../services/photos/photoPermissionSer
 import { NotificationType } from '../../types';
 import ActionProgressModal from './components/ActionProgressModal';
 import BackupDisabledBanner from './components/BackupDisabledBanner';
+import ICloudOnlyBanner from './components/ICloudOnlyBanner';
 import LimitedAccessBanner from './components/LimitedAccessBanner';
 import MoreActionsBottomSheet from './components/MoreActionsBottomSheet';
 import PhotosHeader from './components/PhotosHeader';
 import PhotosTimeline, { PhotosTimelineHandle } from './components/PhotosTimeline';
 import SelectionToolbar from './components/SelectionToolbar';
 import EnableBackupBottomSheet from './EnableBackupBottomSheet';
+import { useICloudOnlyBanner } from './hooks/useICloudOnlyBanner';
 import { usePhotoActions } from './hooks/usePhotoActions';
 import { usePhotoDevices } from './hooks/usePhotoDevices';
 import { usePhotoSelection } from './hooks/usePhotoSelection';
@@ -138,16 +140,31 @@ const PhotosScreen = (): JSX.Element => {
 
   const handleSelectMorePhotos = useSelectMorePhotos(reloadLocal);
 
+  const { isVisible: isICloudOnlyBannerVisible, dismiss: dismissICloudOnlyBanner } = useICloudOnlyBanner();
+  const handleManageICloudDownloads = useCallback(() => navigation.navigate('Settings'), [navigation]);
+
   const listHeader = useMemo(() => {
     if (accessState.type === 'backup-off') {
       return <BackupDisabledBanner onEnablePress={handleEnableBackup} />;
+    }
+    if (isICloudOnlyBannerVisible) {
+      return <ICloudOnlyBanner onManagePress={handleManageICloudDownloads} onDismissPress={dismissICloudOnlyBanner} />;
     }
     if (permissionStatus === 'limited') {
       return <LimitedAccessBanner onSelectMorePress={handleSelectMorePhotos} />;
     }
 
     return undefined;
-  }, [accessState.type, permissionStatus, handleEnableBackup, handleSelectMorePhotos, language]);
+  }, [
+    accessState.type,
+    permissionStatus,
+    handleEnableBackup,
+    handleSelectMorePhotos,
+    isICloudOnlyBannerVisible,
+    handleManageICloudDownloads,
+    dismissICloudOnlyBanner,
+    language,
+  ]);
 
   const handlePausePress = useCallback(() => {
     dispatch(pauseBackupThunk());
