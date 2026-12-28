@@ -43,7 +43,7 @@ const PhotosScreen = (): JSX.Element => {
   const navigation = useNavigation<TabExplorerScreenNavigationProp<'Photos'>>();
   const enabled = useAppSelector((state) => state.photos.enabled);
   const hasAccess = useAppSelector(hasPhotosFeatureAccess);
-  useLanguage();
+  const language = useLanguage();
   const permissionStatus = useAppSelector((state) => state.photos.permissionStatus);
   const [isEnableBackupSheetOpen, setIsEnableBackupSheetOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -147,7 +147,7 @@ const PhotosScreen = (): JSX.Element => {
     }
 
     return undefined;
-  }, [accessState.type, permissionStatus, handleEnableBackup, handleSelectMorePhotos]);
+  }, [accessState.type, permissionStatus, handleEnableBackup, handleSelectMorePhotos, language]);
 
   const handlePausePress = useCallback(() => {
     dispatch(pauseBackupThunk());
