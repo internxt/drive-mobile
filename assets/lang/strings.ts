@@ -174,6 +174,10 @@ const translations = {
           message: 'Some assets are only in iCloud and must be downloaded to be backed up. ',
           manageCta: 'Manage automatic downloads',
         },
+        deviceStorageFull: {
+          message:
+            "Device doesn't have enough storage to download assets from iCloud. Free up space to continue the backup.",
+        },
         groupHeader: {
           items: 'items',
           today: 'Today',
@@ -1380,6 +1384,10 @@ const translations = {
         iCloudOnly: {
           message: 'Algunos elementos están solo en iCloud y hay que descargarlos para hacer su backup. ',
           manageCta: 'Gestionar descargas automáticas',
+        },
+        deviceStorageFull: {
+          message:
+            'El dispositivo no tiene espacio suficiente para descargar elementos de iCloud. Libera espacio para continuar con el backup.',
         },
         groupHeader: {
           items: 'elementos',
