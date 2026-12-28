@@ -16,6 +16,8 @@ interface UploadQueueCallbacks {
   onAssetDone?: (assetId: string, result: PhotoUploadResult, modificationTime: number) => Promise<void> | void;
   onAssetError?: (assetId: string, error: Error) => Promise<void> | void;
   onAssetEvent?: (assetId: string, event: PhotoUploadEvent) => void;
+  /** Read when each asset starts. Without it, assets that are only in iCloud are downloaded. */
+  getShouldDownloadFromICloud?: () => boolean;
 }
 
 let currentController: AbortController | null = null;
@@ -119,6 +121,7 @@ export const PhotoUploadQueue = {
               onProgress: (ratio: number) => callbacks.onAssetProgress?.(asset.id, ratio),
               signal,
               onEvent: (event: PhotoUploadEvent) => callbacks.onAssetEvent?.(asset.id, event),
+              shouldDownloadFromICloud: callbacks.getShouldDownloadFromICloud?.() ?? true,
             };
             const photoUploadResult = existingRemoteFileId
               ? await PhotoUploadService.replace(asset, existingRemoteFileId, deviceId, photosBucket, {

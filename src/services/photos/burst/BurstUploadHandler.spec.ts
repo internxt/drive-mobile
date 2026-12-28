@@ -22,6 +22,7 @@ jest.mock('src/services/photos/database/photosLocalDB', () => ({
   photosLocalDB: {
     getIncompleteBurstAssets: jest.fn().mockResolvedValue([]),
     markSyncedBurst: jest.fn().mockResolvedValue(undefined),
+    markIncompleteBackupBlocked: jest.fn().mockResolvedValue(undefined),
   },
 }));
 
@@ -149,6 +150,14 @@ describe('burst upload handler — maybeUploadBurstMembers', () => {
     expect(uploadMember).toHaveBeenCalledTimes(1);
   });
 
+  test('when downloading from iCloud is turned off, then the burst is read without downloading it', async () => {
+    mockExportBurstMembers.mockResolvedValue([]);
+
+    await uploadBurstMembers({ ...baseParams, uploadMember: jest.fn(), shouldDownloadFromICloud: false });
+
+    expect(mockExportBurstMembers).toHaveBeenCalledWith('local-id-123', false);
+  });
+
   test('when exportBurstMembers throws, then it returns null without propagating the error', async () => {
     mockExportBurstMembers.mockRejectedValue(new Error('PHKit error'));
     const uploadMember = jest.fn();
@@ -192,6 +201,40 @@ describe('burst upload handler — retryIncompleteBursts', () => {
 
     expect(mockPhotosLocalDB.markSyncedBurst).not.toHaveBeenCalled();
   });
+
+  test.each([
+    ['stays off', false, 1],
+    ['is turned on meanwhile', true, 0],
+  ])(
+    'when a burst has photos only in iCloud and downloading %s, then it is put on hold only while it is off',
+    async (_, isDownloadAllowedAfterExport, expectedHoldCount) => {
+      mockPhotosLocalDB.getIncompleteBurstAssets.mockResolvedValue([
+        {
+          assetId: 'burst-1',
+          remoteFileId: 'remote-1',
+          fileName: 'IMG_0001.heic',
+          creationTime: 1,
+          modificationTime: 1,
+        },
+      ]);
+      let isDownloadAllowed = false;
+      mockExportBurstMembers.mockImplementation(async () => {
+        isDownloadAllowed = isDownloadAllowedAfterExport;
+        throw Object.assign(new Error('network access required'), { code: 'NETWORK_ACCESS_REQUIRED' });
+      });
+
+      await retryIncompleteBursts({
+        deviceId: 'dev-1',
+        photosBucket: 'bucket-1',
+        uploadMember,
+        getShouldDownloadFromICloud: () => isDownloadAllowed,
+      });
+
+      expect(mockExportBurstMembers).toHaveBeenCalledWith('burst-1', false);
+      expect(mockPhotosLocalDB.markIncompleteBackupBlocked).toHaveBeenCalledTimes(expectedHoldCount);
+      expect(mockPhotosLocalDB.markSyncedBurst).not.toHaveBeenCalled();
+    },
+  );
 
   test('when a burst gains members on retry, then it is marked complete with the member count', async () => {
     mockPhotosLocalDB.getIncompleteBurstAssets.mockResolvedValue([

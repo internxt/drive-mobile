@@ -26,6 +26,7 @@ jest.mock('src/services/photos/database/photosLocalDB', () => ({
     markPairedVideoSynced: jest.fn().mockResolvedValue(undefined),
     addPairedVideoAttempt: jest.fn().mockResolvedValue(undefined),
     stopPairedVideoRetries: jest.fn().mockResolvedValue(undefined),
+    markIncompleteBackupBlocked: jest.fn().mockResolvedValue(undefined),
   },
 }));
 
@@ -78,7 +79,7 @@ describe('retrying the video of Live Photos whose video is missing or outdated i
   const onPairedVideoUploaded = jest.fn();
   let livePhotosToRetry: IncompleteLivePhoto[] = [];
 
-  const runRetry = (signal?: AbortSignal) =>
+  const runRetry = (signal?: AbortSignal, getShouldDownloadFromICloud?: () => boolean) =>
     retryIncompleteLivePhotos({
       incompleteLivePhotos: livePhotosToRetry,
       deviceId: 'device-1',
@@ -87,6 +88,7 @@ describe('retrying the video of Live Photos whose video is missing or outdated i
       uploadPairedVideo,
       isQuotaExceededError,
       onPairedVideoUploaded,
+      getShouldDownloadFromICloud,
     });
 
   beforeEach(() => {
@@ -167,6 +169,34 @@ describe('retrying the video of Live Photos whose video is missing or outdated i
     expect(uploadPairedVideo).toHaveBeenCalledWith(
       expect.objectContaining({ photoPlainName: 'IMG_0002', creationIso: '2026-01-01T00:00:00.000Z' }),
     );
+  });
+
+  test('when a Live Photo is only in iCloud and cannot be downloaded, then it is put on hold, no attempt is spent and the next one is still retried', async () => {
+    livePhotosToRetry = [makeIncompleteLivePhoto(), makeIncompleteLivePhoto({ assetId: 'asset-2' })];
+    mockExportLivePhotoComponents.mockRejectedValueOnce(makeNativeError('NETWORK_ACCESS_REQUIRED'));
+
+    const retryResult = await runRetry(undefined, () => false);
+
+    expect(mockExportLivePhotoComponents).toHaveBeenCalledWith('asset-1', false);
+    expect(mockPhotosLocalDB.markIncompleteBackupBlocked).toHaveBeenCalledTimes(1);
+    expect(mockPhotosLocalDB.markIncompleteBackupBlocked).toHaveBeenCalledWith('asset-1', 'icloud_only');
+    expect(mockPhotosLocalDB.addPairedVideoAttempt).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.stopPairedVideoRetries).not.toHaveBeenCalled();
+    expect(retryResult.completedCount).toBe(1);
+  });
+
+  test('when downloading from iCloud is turned on while a Live Photo is being read, then it is not put on hold', async () => {
+    livePhotosToRetry = [makeIncompleteLivePhoto()];
+    let isDownloadAllowed = false;
+    mockExportLivePhotoComponents.mockImplementationOnce(async () => {
+      isDownloadAllowed = true;
+      throw makeNativeError('NETWORK_ACCESS_REQUIRED');
+    });
+
+    await runRetry(undefined, () => isDownloadAllowed);
+
+    expect(mockPhotosLocalDB.markIncompleteBackupBlocked).not.toHaveBeenCalled();
+    expect(mockPhotosLocalDB.addPairedVideoAttempt).not.toHaveBeenCalled();
   });
 
   test('when every Live Photo has its name and dates saved, then the photo library is not searched', async () => {

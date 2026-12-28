@@ -12,9 +12,10 @@ import { uploadService } from 'src/services/common/network/upload/upload.service
 import fileSystemService from 'src/services/FileSystemService';
 import { logger } from '../common';
 import { uploadBurstMembersForExistingRepresentative, uploadBurstMembersIfBurst } from './burst/BurstUploadHandler';
-import { BucketUploadError, FileAlreadyExistsError } from './errors';
+import { AssetOnlyInICloudError, BucketUploadError, FileAlreadyExistsError } from './errors';
 import { getPairedVideoPlainNameFromPhoto, isLivePhotoAsset } from './livePhoto.constants';
 import { exportLivePhotoComponents } from './LivePhotoNativeModule';
+import { getExportBlockReason } from './nativeExportErrors';
 import { photoBackupFolders } from './PhotoBackupFolders';
 import { photoMediaLibraryService } from './PhotoMediaLibraryService';
 import {
@@ -77,20 +78,40 @@ interface UploadOptions {
   onProgress?: (ratio: number) => void;
   signal?: AbortSignal;
   onEvent?: (event: PhotoUploadEvent) => void;
+  /** iOS only. When false, an asset that is only in iCloud throws `AssetOnlyInICloudError`. Defaults to true. */
+  shouldDownloadFromICloud?: boolean;
 }
 
 interface ReplaceOptions extends UploadOptions {
   existingPairedVideoRemoteFileId?: string;
 }
 
+/** Throws the matching error when the native failure means that the asset has to wait. */
+const throwIfUploadIsBlocked = (assetId: string, error: unknown, wasDownloadAllowed: boolean): void => {
+  const blockReason = getExportBlockReason(error, wasDownloadAllowed);
+  if (blockReason === 'icloud_only') {
+    throw new AssetOnlyInICloudError(assetId);
+  }
+};
+
 const resolveLocalPath = async (
   asset: MediaLibrary.Asset,
+  shouldDownloadFromICloud: boolean,
 ): Promise<{ localPath: string; tempPath?: string; thumbnailUri?: string }> => {
   if (Platform.OS === 'ios') {
-    const assetInfo = await photoMediaLibraryService.getAssetInfo(asset.id, { shouldDownloadFromNetwork: true });
+    const assetInfo = await photoMediaLibraryService.getAssetInfo(asset.id, {
+      shouldDownloadFromNetwork: shouldDownloadFromICloud,
+    });
     const rawUri = assetInfo.localUri ?? asset.uri;
     if (!rawUri || rawUri.startsWith(ICLOUD_URI_SCHEME)) {
+      if (!shouldDownloadFromICloud && assetInfo.isNetworkAsset) {
+        throw new AssetOnlyInICloudError(asset.id);
+      }
       throw new Error(`Asset ${asset.id} has no local URI — may be stored in iCloud`);
+    }
+
+    if (!shouldDownloadFromICloud && assetInfo.isNetworkAsset) {
+      logger.warn(`[PhotoUploadService] ${asset.id} has a local file but iOS reports its original is in iCloud`);
     }
 
     // Videos in the Photos Library are only accessible via PHAsset URI (ph://) for
@@ -188,10 +209,11 @@ const uploadAssetToBucket = async (
   asset: MediaLibrary.Asset,
   deviceId: string,
   photosBucket: string,
-  onProgress?: (ratio: number) => void,
-  signal?: AbortSignal,
+  onProgress: UploadOptions['onProgress'],
+  signal: AbortSignal | undefined,
+  shouldDownloadFromICloud: boolean,
 ): Promise<FileUploadResult> => {
-  const { localPath: localFilePath, tempPath, thumbnailUri } = await resolveLocalPath(asset);
+  const { localPath: localFilePath, tempPath, thumbnailUri } = await resolveLocalPath(asset, shouldDownloadFromICloud);
 
   const createdDate = new Date(asset.creationTime);
   const creationIso = createdDate.toISOString();
@@ -585,7 +607,7 @@ export const PhotoUploadService = {
     photosBucket: string,
     options: UploadOptions = {},
   ): Promise<PhotoUploadResult> {
-    const { onProgress, signal, onEvent } = options;
+    const { onProgress, signal, onEvent, shouldDownloadFromICloud = true } = options;
     const livePhoto = Platform.OS === 'ios' && isLivePhotoAsset(asset);
 
     if (livePhoto) {
@@ -593,8 +615,9 @@ export const PhotoUploadService = {
       // Extract to PhotoLiveUploadHandler or similar
       let components;
       try {
-        components = await exportLivePhotoComponents(asset.id);
+        components = await exportLivePhotoComponents(asset.id, shouldDownloadFromICloud);
       } catch (livePhotoErr) {
+        throwIfUploadIsBlocked(asset.id, livePhotoErr, shouldDownloadFromICloud);
         logger.warn(
           `[PhotoUploadService] exportLivePhotoComponents failed, falling back to photo-only upload: ${livePhotoErr}`,
         );
@@ -660,7 +683,14 @@ export const PhotoUploadService = {
 
     let fileUploadResult: FileUploadResult;
     try {
-      fileUploadResult = await uploadAssetToBucket(asset, deviceId, photosBucket, onProgress, signal);
+      fileUploadResult = await uploadAssetToBucket(
+        asset,
+        deviceId,
+        photosBucket,
+        onProgress,
+        signal,
+        shouldDownloadFromICloud,
+      );
     } catch (err) {
       if (err instanceof FileAlreadyExistsError) {
         logger.info(
@@ -672,6 +702,7 @@ export const PhotoUploadService = {
           photosBucket,
           signal,
           uploadMember: uploadSingleFile,
+          shouldDownloadFromICloud,
           onEvent,
         });
         return { photoUuid: err.existingUuid, ...(burst ? { burst } : {}), folderUuid: err.folderUuid };
@@ -717,6 +748,7 @@ export const PhotoUploadService = {
         credentials,
         signal,
         uploadMember: uploadSingleFile,
+        shouldDownloadFromICloud,
         onEvent,
       });
 
@@ -740,14 +772,15 @@ export const PhotoUploadService = {
     photosBucket: string,
     options: ReplaceOptions = {},
   ): Promise<PhotoUploadResult> {
-    const { onProgress, signal, onEvent, existingPairedVideoRemoteFileId } = options;
+    const { onProgress, signal, onEvent, existingPairedVideoRemoteFileId, shouldDownloadFromICloud = true } = options;
     const livePhoto = Platform.OS === 'ios' && isLivePhotoAsset(asset);
 
     if (livePhoto) {
       let components;
       try {
-        components = await exportLivePhotoComponents(asset.id);
+        components = await exportLivePhotoComponents(asset.id, shouldDownloadFromICloud);
       } catch (livePhotoErr) {
+        throwIfUploadIsBlocked(asset.id, livePhotoErr, shouldDownloadFromICloud);
         logger.warn(
           `[PhotoUploadService] exportLivePhotoComponents failed during replace, falling back to photo-only: ${livePhotoErr}`,
         );
@@ -824,7 +857,11 @@ export const PhotoUploadService = {
       }
     }
 
-    const { localPath: localFilePath, tempPath, thumbnailUri } = await resolveLocalPath(asset);
+    const {
+      localPath: localFilePath,
+      tempPath,
+      thumbnailUri,
+    } = await resolveLocalPath(asset, shouldDownloadFromICloud);
 
     const createdDate = new Date(asset.creationTime);
     const creationIso = createdDate.toISOString();
@@ -869,6 +906,7 @@ export const PhotoUploadService = {
         credentials,
         signal,
         uploadMember: uploadSingleFile,
+        shouldDownloadFromICloud,
         onEvent,
       });
 

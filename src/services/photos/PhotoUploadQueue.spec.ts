@@ -359,3 +359,29 @@ describe('PhotoUploadQueue cycle lifecycle', () => {
     expect(mockUpload).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('downloading from iCloud during a backup', () => {
+  test('when downloading from iCloud is turned off halfway, then it applies from the next asset', async () => {
+    let isDownloadAllowed = true;
+    mockUpload.mockImplementation(async () => {
+      isDownloadAllowed = false;
+      return { photoUuid: 'remote-id' };
+    });
+    const jobs = ['a1', 'a2', 'a3', 'a4'].map((id) => ({ asset: makeAsset(id) }));
+
+    await PhotoUploadQueue.start(jobs, DEVICE_ID, PHOTOS_BUCKET, {
+      getShouldDownloadFromICloud: () => isDownloadAllowed,
+    });
+
+    expect(mockUpload.mock.calls[0][3]).toMatchObject({ shouldDownloadFromICloud: true });
+    expect(mockUpload.mock.calls[3][3]).toMatchObject({ shouldDownloadFromICloud: false });
+  });
+
+  test('when assets are uploaded by hand, then they are downloaded from iCloud if needed', async () => {
+    mockUpload.mockResolvedValue({ photoUuid: 'remote-id' });
+
+    await PhotoUploadQueue.start([{ asset: makeAsset('a1') }], DEVICE_ID, PHOTOS_BUCKET, {});
+
+    expect(mockUpload.mock.calls[0][3]).toMatchObject({ shouldDownloadFromICloud: true });
+  });
+});

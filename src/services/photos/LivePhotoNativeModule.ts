@@ -6,7 +6,7 @@ interface LivePhotoComponents {
 }
 
 interface PHAssetExportNative {
-  exportLivePhotoComponents(localIdentifier: string): Promise<LivePhotoComponents>;
+  exportLivePhotoComponents(localIdentifier: string, isNetworkAccessAllowed: boolean): Promise<LivePhotoComponents>;
   saveLivePhoto(photoPath: string, videoPath: string): Promise<void>;
 }
 
@@ -17,14 +17,18 @@ const nativeModule: PHAssetExportNative | null =
  * Exports both components of an iOS Live Photo (photo + paired .mov) as raw resource bytes.
  *
  * @param localIdentifier - The `PHAsset.localIdentifier` of the Live Photo to export.
+ * @param shouldDownloadFromICloud - When false, throws instead of downloading a component that is only in iCloud.
  * @returns Resolves with URIs, sizes, and filenames for both the photo and paired video components.
  * @throws If called on Android or if the asset cannot be exported.
  */
-export const exportLivePhotoComponents = async (localIdentifier: string): Promise<LivePhotoComponents> => {
+export const exportLivePhotoComponents = async (
+  localIdentifier: string,
+  shouldDownloadFromICloud = true,
+): Promise<LivePhotoComponents> => {
   if (!nativeModule) {
     throw new Error('exportLivePhotoComponents is only available on iOS');
   }
-  return nativeModule.exportLivePhotoComponents(localIdentifier);
+  return nativeModule.exportLivePhotoComponents(localIdentifier, shouldDownloadFromICloud);
 };
 
 /**
