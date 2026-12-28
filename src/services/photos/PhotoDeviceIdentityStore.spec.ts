@@ -4,13 +4,13 @@ import { photoDeviceIdentityStore } from './PhotoDeviceIdentityStore';
 jest.mock('src/services/SecureStorageService', () => ({
   __esModule: true,
   default: {
-    getItem: jest.fn(),
+    getItemOrThrow: jest.fn(),
     setItem: jest.fn(),
     removeItem: jest.fn(),
   },
 }));
 
-const mockGetItem = secureStorageService.getItem as jest.Mock;
+const mockGetItemOrThrow = secureStorageService.getItemOrThrow as jest.Mock;
 const mockSetItem = secureStorageService.setItem as jest.Mock;
 const mockRemoveItem = secureStorageService.removeItem as jest.Mock;
 
@@ -19,7 +19,7 @@ const identityB = { deviceId: 'folder-uuid-b', email: 'b@internxt.com', model: '
 const identityC = { deviceId: 'folder-uuid-c', email: 'c@internxt.com', model: 'iPhone 15' };
 const identityD = { deviceId: 'folder-uuid-d', email: 'd@internxt.com', model: 'iPhone 15' };
 
-const setStoredEntries = (entries: unknown[]) => mockGetItem.mockResolvedValue(JSON.stringify(entries));
+const setStoredEntries = (entries: unknown[]) => mockGetItemOrThrow.mockResolvedValue(JSON.stringify(entries));
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -99,6 +99,25 @@ describe('PhotoDeviceIdentityStore.save', () => {
       'photos-device-identity',
       JSON.stringify([identityD, identityC, identityB]),
     );
+  });
+});
+
+describe('PhotoDeviceIdentityStore when secure storage cannot be read', () => {
+  const storageReadError = new Error('Secure storage is locked');
+
+  beforeEach(() => {
+    mockGetItemOrThrow.mockRejectedValueOnce(storageReadError);
+  });
+
+  test('when looking up an account, then the failure is reported instead of answering that nothing is stored', async () => {
+    await expect(photoDeviceIdentityStore.getValidFor('a@internxt.com', 'iPhone 15')).rejects.toThrow(storageReadError);
+  });
+
+  test('when saving an account, then the other stored accounts are not overwritten', async () => {
+    await expect(photoDeviceIdentityStore.save(identityA)).rejects.toThrow(storageReadError);
+
+    expect(mockSetItem).not.toHaveBeenCalled();
+    expect(mockRemoveItem).not.toHaveBeenCalled();
   });
 });
 

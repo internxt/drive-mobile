@@ -54,6 +54,14 @@ class SecureStorageService {
     }
   }
 
+  /**
+   * Reads a value, returning null only when it does not exist. Throws when secure storage cannot be read.
+   * Does not support the user key.
+   */
+  async getItemOrThrow(key: string): Promise<string | null> {
+    return this.readLargeValue(key);
+  }
+
   async removeItem(key: string): Promise<void> {
     try {
       if (this.isUserKey(key)) {
@@ -215,16 +223,20 @@ class SecureStorageService {
 
   private async getLargeValue(key: string): Promise<string | null> {
     try {
-      const singleValue = await SecureStore.getItemAsync(key);
-      if (singleValue) {
-        return singleValue;
-      }
-
-      return await this.reconstructFromChunks(key);
+      return await this.readLargeValue(key);
     } catch (error) {
       logger.error(`Error getting large value ${key}:`, error);
       return null;
     }
+  }
+
+  private async readLargeValue(key: string): Promise<string | null> {
+    const singleValue = await SecureStore.getItemAsync(key);
+    if (singleValue) {
+      return singleValue;
+    }
+
+    return this.reconstructFromChunks(key);
   }
 
   private async reconstructFromChunks(key: string): Promise<string | null> {

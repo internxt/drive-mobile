@@ -244,6 +244,7 @@ export const initDeviceIdThunk = createAsyncThunk<string, void, { state: RootSta
       await persistPhotosSettings(getState().photos);
       return deviceId;
     } catch (err) {
+      logger.error('[Photos] Could not resolve the device folder', { error: err });
       if (err instanceof AxiosResponseError && err.status === HTTP_PAYMENT_REQUIRED) {
         dispatch(paymentsActions.setPhotosAccess(false));
       }

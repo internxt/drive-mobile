@@ -933,6 +933,33 @@ describe('photos slice', () => {
       expect(store.getState().photos.photosBucket).toBe('recreated-bucket');
     });
 
+    test('when the device folder cannot be resolved, then the previous one is kept and the next cycle tries again', async () => {
+      mockPhotoDeviceManager.ensureDeviceFolder
+        .mockRejectedValueOnce(new Error('Secure storage is locked'))
+        .mockResolvedValueOnce({ deviceId: 'resolved-device-id', plainName: 'Device', bucket: 'resolved-bucket' });
+      const store = makeStore();
+      store.dispatch(
+        photosSlice.actions.setState({
+          enabled: true,
+          permissionStatus: 'granted',
+          deviceId: 'previous-device-id',
+          photosBucket: 'previous-bucket',
+        }),
+      );
+      mockPermissionService.getStatus.mockResolvedValue('granted');
+
+      await store.dispatch(runBackupCycleThunk());
+
+      expect(store.getState().photos.deviceId).toBe('previous-device-id');
+      expect(store.getState().photos.photosBucket).toBe('previous-bucket');
+      expect(mockScanner.scanAll).toHaveBeenCalled();
+
+      await store.dispatch(runBackupCycleThunk());
+
+      expect(store.getState().photos.deviceId).toBe('resolved-device-id');
+      expect(store.getState().photos.photosBucket).toBe('resolved-bucket');
+    });
+
     test('when the user does not have plan access and backup is active, then backup is disabled and the reason is set to plan-restricted', async () => {
       mockHasPhotosFeatureAccess.mockReturnValue(false);
       const store = makeStore();
