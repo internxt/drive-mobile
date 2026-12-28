@@ -10,8 +10,8 @@ import { isThumbnailSupported } from 'src/services/common/media/thumbnail.consta
 import { generateThumbnail } from 'src/services/common/media/thumbnail.generation';
 import { uploadService } from 'src/services/common/network/upload/upload.service';
 import { photoBackupFolders } from './PhotoBackupFolders';
-import { AssetOnlyInICloudError } from './errors';
-import { exportLivePhotoComponents } from './LivePhotoNativeModule';
+import { AssetOnlyInICloudError, DeviceStorageFullError } from './errors';
+import { downloadOriginal, exportLivePhotoComponents } from './LivePhotoNativeModule';
 import { PhotoUploadService, uploadCurrentPairedVideo } from './PhotoUploadService';
 
 jest.mock('expo-media-library/legacy', () => ({
@@ -72,6 +72,7 @@ jest.mock('./PhotoBackupFolders', () => ({
 }));
 
 jest.mock('./LivePhotoNativeModule', () => ({
+  downloadOriginal: jest.fn().mockResolvedValue(undefined),
   exportLivePhotoComponents: jest.fn(),
 }));
 
@@ -93,6 +94,7 @@ const mockCreateFileEntry = uploadService.createFileEntry as jest.Mock;
 const mockReplaceFileEntry = uploadService.replaceFileEntry as jest.Mock;
 const mockCreateThumbnailEntry = uploadService.createThumbnailEntry as jest.Mock;
 const mockGetOrCreateFolder = photoBackupFolders.getOrCreateFolderForDate as jest.Mock;
+const mockDownloadOriginal = downloadOriginal as jest.Mock;
 const mockExportLivePhotoComponents = exportLivePhotoComponents as jest.Mock;
 
 const DEVICE_ID = 'device-123';
@@ -730,5 +732,60 @@ describe('backing up assets that are only in iCloud while downloading from iClou
     mockGetAssetInfoAsync.mockResolvedValue({ localUri: undefined, isNetworkAsset: false });
 
     await expect(uploadWithoutDownloading(makeICloudAsset())).rejects.not.toBeInstanceOf(AssetOnlyInICloudError);
+  });
+});
+
+describe('backing up assets that are only in iCloud when the device is full', () => {
+  const backUpNew = (asset: MediaLibrary.Asset) => PhotoUploadService.upload(asset, DEVICE_ID, PHOTOS_BUCKET);
+  const backUpEdited = (asset: MediaLibrary.Asset) =>
+    PhotoUploadService.replace(asset, 'existing-uuid', DEVICE_ID, PHOTOS_BUCKET);
+  const makeNativeError = (code: string) => Object.assign(new Error('native error'), { code });
+
+  test.each([
+    ['a new photo', backUpNew],
+    ['an edited photo', backUpEdited],
+  ])('when %s does not fit in the device, then it is reported as such and nothing is uploaded', async (_, backUp) => {
+    mockGetAssetInfoAsync.mockResolvedValue({ localUri: undefined });
+    mockDownloadOriginal.mockRejectedValueOnce(makeNativeError('NOT_ENOUGH_SPACE'));
+
+    await expect(backUp(makeAsset({ uri: 'ph://asset-1' }))).rejects.toBeInstanceOf(DeviceStorageFullError);
+
+    expect(mockUploadFile).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a new Live Photo', backUpNew],
+    ['an edited Live Photo', backUpEdited],
+  ])('when part of %s does not fit in the device, then it is not uploaded as a still photo', async (_, backUp) => {
+    mockExportLivePhotoComponents.mockRejectedValueOnce(makeNativeError('NOT_ENOUGH_SPACE'));
+
+    await expect(backUp(makeAsset({ uri: 'ph://asset-1', mediaSubtypes: ['livePhoto'] }))).rejects.toBeInstanceOf(
+      DeviceStorageFullError,
+    );
+
+    expect(mockUploadFile).not.toHaveBeenCalled();
+  });
+
+  test('when the download fails for another reason, then it is not reported as lack of space', async () => {
+    mockGetAssetInfoAsync.mockResolvedValue({ localUri: undefined });
+    mockDownloadOriginal.mockRejectedValueOnce(makeNativeError('DOWNLOAD_FAILED'));
+
+    await expect(backUpNew(makeAsset({ uri: 'ph://asset-1' }))).rejects.toThrow('native error');
+  });
+
+  test('when the photo can be downloaded at the second attempt, then it is uploaded', async () => {
+    mockGetAssetInfoAsync
+      .mockResolvedValueOnce({ localUri: undefined })
+      .mockResolvedValueOnce({ localUri: 'file:///var/mobile/photo.jpg' });
+
+    const uploadedPhoto = await backUpNew(makeAsset({ uri: 'ph://asset-1' }));
+
+    expect(uploadedPhoto.photoUuid).toBe('drive-file-uuid');
+  });
+
+  test('when the photo is on the device, then its download is not requested', async () => {
+    await backUpNew(makeAsset());
+
+    expect(mockDownloadOriginal).not.toHaveBeenCalled();
   });
 });

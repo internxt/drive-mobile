@@ -33,7 +33,7 @@ class PHBurstExportModule: NSObject {
   /// Exports all non-representative members of a burst as raw resource bytes.
   /// Uses `PHAssetResourceManager` to preserve the original MakerApple maker-note (BurstUUID key 11)
   /// so that `saveBurst(_:)` can reconstruct the burst group in the photo library.
-  /// Without network access, rejects if any member is only in iCloud.
+  /// Rejects if any member is only in iCloud and can't be downloaded for lack of network access or device storage.
   @objc func exportBurstMembers(
     _ representativeId: String,
     isNetworkAccessAllowed: Bool,
@@ -128,13 +128,19 @@ class PHBurstExportModule: NSObject {
     }
 
     group.notify(queue: .global()) {
-      if let networkError = exportErrors.first(where: { PhotoExportErrorCode.isNetworkAccessRequired($0) }) {
+      if let blockingError = exportErrors.first(where: {
+        PhotoExportErrorCode.isNetworkAccessRequired($0) || PhotoExportErrorCode.isNotEnoughSpace($0)
+      }) {
         for case let uri as String in exportedMembers.map({ $0["uri"] }) {
           if let exportedFile = URL(string: uri) {
             try? FileManager.default.removeItem(at: exportedFile)
           }
         }
-        rejecter(PhotoExportErrorCode.networkAccessRequired, networkError.localizedDescription, networkError as NSError)
+        rejecter(
+          PhotoExportErrorCode.code(for: blockingError, fallback: "EXPORT_FAILED"),
+          blockingError.localizedDescription,
+          blockingError as NSError
+        )
         return
       }
       if exportedMembers.isEmpty && !exportErrors.isEmpty {

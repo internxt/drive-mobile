@@ -7,13 +7,31 @@ import UIKit
 /// Error codes shared with JS by the photo export modules.
 enum PhotoExportErrorCode {
   static let networkAccessRequired = "NETWORK_ACCESS_REQUIRED"
+  static let notEnoughSpace = "NOT_ENOUGH_SPACE"
 
   static func isNetworkAccessRequired(_ error: Error) -> Bool {
     (error as? PHPhotosError)?.code == .networkAccessRequired
   }
 
+  /// Whether the error, or any error under it, says that the device has run out of storage.
+  static func isNotEnoughSpace(_ error: Error) -> Bool {
+    var currentError: NSError? = error as NSError
+    while let nsError = currentError {
+      if (nsError as? PHPhotosError)?.code == .notEnoughSpace
+        || (nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileWriteOutOfSpaceError)
+        || (nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOSPC)) {
+        return true
+      }
+      currentError = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
+    }
+    return false
+  }
+
   static func code(for error: Error, fallback: String) -> String {
-    isNetworkAccessRequired(error) ? networkAccessRequired : fallback
+    if isNetworkAccessRequired(error) {
+      return networkAccessRequired
+    }
+    return isNotEnoughSpace(error) ? notEnoughSpace : fallback
   }
 }
 
@@ -59,6 +77,51 @@ class PHAssetExportModule: NSObject {
         "size": size,
         "fileName": resource.originalFilename,
       ])
+    }
+  }
+
+  // Asks iOS to download the original of a photo or video from iCloud, and rejects with the reason when it can't.
+  @objc func downloadOriginal(
+    _ localIdentifier: String,
+    resolver: @escaping RCTPromiseResolveBlock,
+    rejecter: @escaping RCTPromiseRejectBlock
+  ) {
+    let assets = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
+    guard let asset = assets.firstObject else {
+      rejecter("NOT_FOUND", "PHAsset not found: \(localIdentifier)", nil)
+      return
+    }
+
+    let settle = { (isDownloaded: Bool, error: Error?) in
+      if isDownloaded {
+        resolver(nil)
+        return
+      }
+      guard let error = error else {
+        rejecter("DOWNLOAD_FAILED", "iOS gave no reason", nil)
+        return
+      }
+      let nsError = error as NSError
+      rejecter(
+        PhotoExportErrorCode.code(for: error, fallback: "DOWNLOAD_FAILED"),
+        "\(nsError.domain) \(nsError.code): \(nsError.localizedDescription)",
+        nsError
+      )
+    }
+
+    if asset.mediaType == .video {
+      let options = PHVideoRequestOptions()
+      options.isNetworkAccessAllowed = true
+      PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { avAsset, _, info in
+        settle(avAsset != nil, info?[PHImageErrorKey] as? Error)
+      }
+      return
+    }
+
+    let options = PHContentEditingInputRequestOptions()
+    options.isNetworkAccessAllowed = true
+    asset.requestContentEditingInput(with: options) { contentInput, info in
+      settle(contentInput?.fullSizeImageURL != nil, info[PHContentEditingInputErrorKey] as? Error)
     }
   }
 
