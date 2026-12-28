@@ -45,6 +45,8 @@ export type PhotosDisabledReason = 'quota-exceeded' | 'plan-restricted' | null;
 export interface PhotosState {
   enabled: boolean;
   networkCondition: PhotoNetworkCondition;
+  /** iOS only: whether the backup may download originals that are only in iCloud. */
+  isICloudDownloadEnabled: boolean;
   permissionStatus: PhotoPermissionStatus;
   syncStatus: PhotoSyncStatus;
   isPaused: boolean;
@@ -68,6 +70,7 @@ export interface PhotosState {
 const initialState: PhotosState = {
   enabled: false,
   networkCondition: 'wifi-only',
+  isICloudDownloadEnabled: true,
   permissionStatus: 'undetermined',
   syncStatus: 'idle',
   isPaused: false,
@@ -92,6 +95,7 @@ const persistPhotosSettings = async (state: PhotosState): Promise<void> => {
   const {
     enabled,
     networkCondition,
+    isICloudDownloadEnabled,
     permissionStatus,
     isPaused,
     deviceId,
@@ -104,6 +108,7 @@ const persistPhotosSettings = async (state: PhotosState): Promise<void> => {
     JSON.stringify({
       enabled,
       networkCondition,
+      isICloudDownloadEnabled,
       permissionStatus,
       isPaused,
       deviceId,
@@ -139,6 +144,9 @@ export const hydratePhotosStateThunk = createAsyncThunk<void, void, { state: Roo
     });
 
     await photosLocalDB.init();
+    await photosLocalDB
+      .clearUploadBlocks('icloud_only')
+      .catch((error) => logger.warn(`[Photos] Failed to release the assets on hold: ${error}`));
     const persistedState = await asyncStorageService.getItem(AsyncStorageKey.PhotosSettings);
 
     if (persistedState) {
@@ -147,6 +155,7 @@ export const hydratePhotosStateThunk = createAsyncThunk<void, void, { state: Roo
         const {
           enabled,
           networkCondition,
+          isICloudDownloadEnabled,
           permissionStatus,
           isPaused,
           deviceId,
@@ -157,6 +166,7 @@ export const hydratePhotosStateThunk = createAsyncThunk<void, void, { state: Roo
         const stable = {
           enabled,
           networkCondition,
+          isICloudDownloadEnabled,
           permissionStatus,
           isPaused,
           deviceId,
@@ -410,6 +420,7 @@ export const forceRefreshThunk = createAsyncThunk<void, void, { state: RootState
 
     await photosLocalDB.resetErrorsToPending();
     await photosLocalDB.resetPairedVideoAttempts();
+    await photosLocalDB.clearUploadBlocks('icloud_only');
     dispatch(photosSlice.actions.setAssetUploadErroredCount(await photosLocalDB.getAssetUploadErroredCount()));
     await dispatch(runDiscoveryThunk()).unwrap();
     const pending = getState().photos.pendingBackupAssets;
@@ -513,6 +524,20 @@ export const setNetworkConditionThunk = createAsyncThunk<void, PhotoNetworkCondi
   },
 );
 
+export const setICloudDownloadEnabledThunk = createAsyncThunk<void, boolean, { state: RootState }>(
+  'photos/setICloudDownloadEnabled',
+  async (isICloudDownloadEnabled, { getState, dispatch }) => {
+    dispatch(photosSlice.actions.setICloudDownloadEnabled(isICloudDownloadEnabled));
+    await persistPhotosSettings(getState().photos);
+    if (!isICloudDownloadEnabled) {
+      return;
+    }
+    await photosLocalDB.clearUploadBlocks('icloud_only');
+    await PhotoUploadQueue.waitForCycleEnd();
+    dispatch(runBackupCycleThunk());
+  },
+);
+
 export const photosSlice = createSlice({
   name: 'photos',
   initialState,
@@ -525,6 +550,9 @@ export const photosSlice = createSlice({
     },
     setNetworkCondition: (state, action: PayloadAction<PhotoNetworkCondition>) => {
       state.networkCondition = action.payload;
+    },
+    setICloudDownloadEnabled: (state, action: PayloadAction<boolean>) => {
+      state.isICloudDownloadEnabled = action.payload;
     },
     setPermissionStatus: (state, action: PayloadAction<PhotoPermissionStatus>) => {
       state.permissionStatus = action.payload;

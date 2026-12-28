@@ -7,6 +7,8 @@ import { HTTP_QUOTA_EXCEEDED } from 'src/services/common/httpStatusCodes';
 import { PhotoAssetScanner } from 'src/services/photos/PhotoAssetScanner';
 import { photoCloudBrowser } from 'src/services/photos/PhotoCloudBrowser';
 import { photoSyncManifestService } from 'src/services/photos/PhotoSyncManifestService';
+import { AssetOnlyInICloudError } from 'src/services/photos/errors';
+import { isBlockReasonCurrent } from 'src/services/photos/nativeExportErrors';
 import { AssetUploadJob, PhotoUploadQueue } from 'src/services/photos/PhotoUploadQueue';
 import { PhotoAssetFetchService } from 'src/services/photos/PhotoAssetFetchService';
 import {
@@ -17,7 +19,12 @@ import {
 } from 'src/services/photos/PhotoUploadService';
 import { retryIncompleteBursts } from 'src/services/photos/burst/BurstUploadHandler';
 import { retryIncompleteLivePhotos } from 'src/services/photos/livePhoto/LivePhotoUploadHandler';
-import { AssetSyncStatus, photosLocalDB, SyncedUploadRefs } from 'src/services/photos/database/photosLocalDB';
+import {
+  AssetSyncStatus,
+  photosLocalDB,
+  SyncedUploadRefs,
+  UploadBlockReason,
+} from 'src/services/photos/database/photosLocalDB';
 import { isPermissionActive } from 'src/services/photos/photoPermissionService';
 import { logger } from '../../../../services/common';
 import { RootState } from '../../../index';
@@ -198,12 +205,16 @@ const finishAssetUploadInCycle = async (
   dispatch(photosSlice.actions.markAssetUploadCompleted(assetId));
 };
 
-type AssetErrorOutcome = 'quota' | 'aborted' | 'failed';
+const getUploadBlockReason = (error: Error): UploadBlockReason | null =>
+  error instanceof AssetOnlyInICloudError ? 'icloud_only' : null;
+
+type AssetErrorOutcome = 'quota' | 'aborted' | 'blocked' | 'failed';
 
 const handleAssetUploadError = async (
   dispatch: UploadThunkDispatch,
   assetId: string,
   error: Error,
+  isICloudDownloadEnabled: boolean,
 ): Promise<AssetErrorOutcome> => {
   dispatch(photosSlice.actions.removeUploadingAssetId(assetId));
   if (isQuotaExceededError(error)) {
@@ -213,6 +224,14 @@ const handleAssetUploadError = async (
   if (isAbortSignalError(error)) {
     logger.info(`[Upload] Asset ${assetId} aborted (pause or wifi loss)`);
     return 'aborted';
+  }
+  const blockReason = getUploadBlockReason(error);
+  if (blockReason) {
+    // The setting changed while this asset was being read: left pending so the next cycle applies the new one.
+    if (isBlockReasonCurrent(blockReason, isICloudDownloadEnabled)) {
+      await photosLocalDB.markUploadBlocked(assetId, blockReason);
+    }
+    return 'blocked';
   }
   logger.error(`[Upload] Asset ${assetId} failed: ${error?.message ?? String(error)}`);
   await photosLocalDB.markError(assetId, error.message);
@@ -336,6 +355,7 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
             signal: uploadCycleAbortSignal,
             uploadMember: uploadSingleFile,
             onBurstEvent: applyBurstEvent,
+            getShouldDownloadFromICloud: () => getState().photos.isICloudDownloadEnabled,
           });
           for (let i = 0; i < completedBursts; i++) {
             dispatch(photosSlice.actions.incrementSessionUploadedAssets());
@@ -372,9 +392,15 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
             .catch((err) => logger.error('[Upload] Failed to checkpoint sync manifest', err));
         },
         onAssetEvent: applyBurstEvent,
+        getShouldDownloadFromICloud: () => getState().photos.isICloudDownloadEnabled,
         onAssetError: async (assetId, error) => {
           lastDispatchedUploadProgressStep.delete(assetId);
-          const errorOutcome = await handleAssetUploadError(dispatch, assetId, error);
+          const errorOutcome = await handleAssetUploadError(
+            dispatch,
+            assetId,
+            error,
+            getState().photos.isICloudDownloadEnabled,
+          );
           if (errorOutcome === 'quota') {
             PhotoUploadQueue.abortAll();
           }
@@ -395,6 +421,7 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
             signal: uploadCycleAbortSignal,
             uploadPairedVideo: uploadCurrentPairedVideo,
             isQuotaExceededError,
+            getShouldDownloadFromICloud: () => getState().photos.isICloudDownloadEnabled,
             onPairedVideoUploaded: async ({ creationTime, previousPairedVideoUuid }) => {
               photoCloudBrowser.rerunMonthBackfillIfInFlight(deviceId, creationTime, 'after Live Photo video upload');
               await evictPreviousPairedVideo(previousPairedVideoUuid);
@@ -501,7 +528,12 @@ export const uploadAssetsManuallyThunk = createAsyncThunk<
         await finishAssetUpload(dispatch, assetId, result, modificationTime, deviceId);
       },
       onAssetError: async (assetId, error) => {
-        const errorOutcome = await handleAssetUploadError(dispatch, assetId, error);
+        const errorOutcome = await handleAssetUploadError(
+          dispatch,
+          assetId,
+          error,
+          getState().photos.isICloudDownloadEnabled,
+        );
         if (errorOutcome !== 'aborted') {
           uploadError ??= error;
         }

@@ -612,6 +612,8 @@ const translations = {
           backupDescription: 'All your gallery photos and videos will be backed up on Internxt Photos',
           mobileDataTitle: 'Use mobile data to upload',
           mobileDataDescription: 'Use wifi and mobile data to backup your gallery',
+          iCloudDownloadTitle: 'Download photos from iCloud',
+          iCloudDownloadDescription: 'Download items that are only in iCloud to back them up',
         },
       },
       AccountScreen: {
@@ -1818,6 +1820,8 @@ const translations = {
           backupDescription: 'Todas tus fotos y vídeos de la galería se guardarán en Internxt Photos',
           mobileDataTitle: 'Usar datos móviles para subir',
           mobileDataDescription: 'Usa wifi y datos móviles para hacer el backup de tu galería',
+          iCloudDownloadTitle: 'Descargar fotos de iCloud',
+          iCloudDownloadDescription: 'Descarga los elementos que solo están en iCloud para hacer su backup',
         },
       },
       AccountScreen: {

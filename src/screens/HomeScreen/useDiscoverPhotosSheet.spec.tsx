@@ -29,6 +29,7 @@ const makeWrapper = (photosState?: Partial<PhotosState>) => {
       photos: {
         enabled: false,
         networkCondition: 'wifi-only',
+        isICloudDownloadEnabled: true,
         permissionStatus: 'undetermined',
         syncStatus: 'idle',
         isPaused: false,
