@@ -31,6 +31,7 @@ import photosReducer, {
   runDiscoveryThunk,
   runFullCloudHistorySyncThunk,
   runUploadThunk,
+  dismissICloudOnlyBannerThunk,
   setICloudDownloadEnabledThunk,
   setNetworkConditionThunk,
   signOutThunk,
@@ -152,6 +153,7 @@ jest.mock('src/services/photos/database/photosLocalDB', () => ({
     cleanupOrphanedAssetSync: jest.fn().mockResolvedValue(0),
     resetErrorsToPending: jest.fn().mockResolvedValue(undefined),
     getAssetUploadErroredCount: jest.fn().mockResolvedValue(0),
+    getUploadBlockedCount: jest.fn().mockResolvedValue(0),
     hasAnyAssetSyncEntry: jest.fn().mockResolvedValue(true),
     close: jest.fn(),
     reset: jest.fn().mockResolvedValue(undefined),
@@ -297,6 +299,9 @@ describe('photos slice', () => {
       disabledReason: null,
       sessionCompletedAssetIds: [],
       assetUploadErroredCount: 0,
+      iCloudOnlyAssetCount: 0,
+      iCloudOnlyBannerDismissal: null,
+      isICloudOnlyBannerDismissedInSession: false,
     };
     mockAsyncStorage.getItem.mockResolvedValueOnce(JSON.stringify(saved));
 
@@ -1322,6 +1327,61 @@ describe('photos slice', () => {
       expect(settingReaders.map((readSetting) => readSetting?.())).toEqual([false, false, false]);
       store.dispatch(photosSlice.actions.setICloudDownloadEnabled(true));
       expect(settingReaders.map((readSetting) => readSetting?.())).toEqual([true, true, true]);
+    });
+
+    test('when a backup ends, then the number of assets that are only in iCloud is updated', async () => {
+      const store = makeBackupStore();
+      failWithAssetOnlyInICloud();
+      mockPhotosLocalDB.getUploadBlockedCount.mockResolvedValue(3);
+
+      await store.dispatch(runUploadThunk());
+
+      expect(store.getState().photos.iCloudOnlyAssetCount).toBe(3);
+      expect(mockPhotosLocalDB.getUploadBlockedCount).toHaveBeenCalledWith('icloud_only');
+    });
+
+    test('when the user uploads by hand the assets that were on hold, then they stop counting as only in iCloud', async () => {
+      const store = makeBackupStore();
+      store.dispatch(photosSlice.actions.setICloudOnlyAssetCount(3));
+      mockPhotosLocalDB.getUploadBlockedCount.mockResolvedValue(0);
+      mockScanner.getAssetsByIds.mockResolvedValueOnce([{ id: 'a1' }] as never);
+
+      await store.dispatch(uploadAssetsManuallyThunk({ assetIds: ['a1'], signal: new AbortController().signal }));
+
+      expect(store.getState().photos.iCloudOnlyAssetCount).toBe(0);
+    });
+
+    test('when the user forces a refresh, then the number of assets only in iCloud is kept until they are checked again', async () => {
+      const store = makeBackupStore();
+      store.dispatch(photosSlice.actions.setICloudOnlyAssetCount(3));
+      mockPhotosLocalDB.getUploadBlockedCount.mockResolvedValue(0);
+      let countDuringScan: number | undefined;
+      mockScanner.scanAll.mockImplementationOnce(async () => {
+        countDuringScan = store.getState().photos.iCloudOnlyAssetCount;
+        return [];
+      });
+
+      await store.dispatch(forceRefreshThunk());
+
+      expect(countDuringScan).toBe(3);
+      expect(store.getState().photos.iCloudOnlyAssetCount).toBe(0);
+    });
+
+    test('when the user closes the banner, then the date and the number of assets are remembered after a restart', async () => {
+      const store = makeBackupStore();
+      store.dispatch(photosSlice.actions.setICloudOnlyAssetCount(3));
+
+      await store.dispatch(dismissICloudOnlyBannerThunk());
+
+      expect(store.getState().photos.isICloudOnlyBannerDismissedInSession).toBe(true);
+      const savedDismissal = getPersistedState().iCloudOnlyBannerDismissal;
+      expect(savedDismissal).toEqual({ dismissedAt: expect.any(Number), assetCount: 3 });
+
+      mockAsyncStorage.getItem.mockResolvedValueOnce(JSON.stringify(getPersistedState()));
+      const restartedStore = makeStore();
+      await restartedStore.dispatch(hydratePhotosStateThunk());
+      expect(restartedStore.getState().photos.iCloudOnlyBannerDismissal).toEqual(savedDismissal);
+      expect(restartedStore.getState().photos.isICloudOnlyBannerDismissedInSession).toBe(false);
     });
 
     test('when the user forces a refresh, then the assets on hold are checked again', async () => {
