@@ -65,7 +65,13 @@ const PhotosBanner = ({
       }}
     >
       <Icon size={ICON_SIZE} color={getColor(variantStyle.icon)} weight="fill" />
-      <TouchableOpacity onPress={onActionPress} disabled={!onActionPress} className="flex-1" activeOpacity={0.7}>
+      <TouchableOpacity
+        onPress={onActionPress}
+        disabled={!onActionPress}
+        className="flex-1"
+        activeOpacity={0.7}
+        accessibilityRole={onActionPress ? 'button' : undefined}
+      >
         <AppText className="text-xs" style={textStyle}>
           {message}
           {actionLabel && (
