@@ -1589,6 +1589,40 @@ describe('photos slice', () => {
       expect(mockPhotosLocalDB.clearUploadBlocks).toHaveBeenCalledWith('device_storage');
     });
 
+    test('when the user refreshes with the backup paused, then the released assets no longer count as on hold', async () => {
+      blockedCount = 3;
+      const store = makeBackupStore({ deviceStorageBlockedAssetCount: 3, isPaused: true });
+      arrangePendingAsset();
+
+      await store.dispatch(forceRefreshThunk());
+
+      expect(store.getState().photos.deviceStorageBlockedAssetCount).toBe(0);
+    });
+
+    test('when the user resumes the backup, then the released assets stop counting as on hold before it starts', async () => {
+      blockedCount = 3;
+      const store = makeBackupStore({ deviceStorageBlockedAssetCount: 3, isPaused: true });
+      let countDuringScan: number | undefined;
+      mockScanner.scanAll.mockImplementationOnce(async () => {
+        countDuringScan = store.getState().photos.deviceStorageBlockedAssetCount;
+        return [];
+      });
+
+      await store.dispatch(resumeBackupThunk());
+      await flushAsyncWork();
+
+      expect(countDuringScan).toBe(0);
+    });
+
+    test('when the user uploads by hand the asset that did not fit, then it no longer counts as on hold', async () => {
+      const store = makeBackupStore({ deviceStorageBlockedAssetCount: 1 });
+      mockScanner.getAssetsByIds.mockResolvedValueOnce([{ id: 'a1' }] as never);
+
+      await store.dispatch(uploadAssetsManuallyThunk({ assetIds: ['a1'], signal: new AbortController().signal }));
+
+      expect(store.getState().photos.deviceStorageBlockedAssetCount).toBe(0);
+    });
+
     test('when the app starts or downloading is turned off, then the assets on hold for lack of space are released', async () => {
       await makeStore().dispatch(hydratePhotosStateThunk());
       expect(mockPhotosLocalDB.clearUploadBlocks).toHaveBeenCalledWith('device_storage');

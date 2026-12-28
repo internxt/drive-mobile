@@ -591,6 +591,7 @@ export const uploadAssetsManuallyThunk = createAsyncThunk<
     signal,
   );
   await refreshNotUploadedCounts(dispatch);
+  await refreshDeviceStorageBlockedCount(dispatch);
 
   if (uploadError) {
     throw uploadError;

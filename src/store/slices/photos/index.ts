@@ -473,6 +473,7 @@ export const forceRefreshThunk = createAsyncThunk<void, void, { state: RootState
     await photosLocalDB.resetPairedVideoAttempts();
     await photosLocalDB.clearUploadBlocks('icloud_only');
     await photosLocalDB.clearUploadBlocks('device_storage');
+    dispatch(photosSlice.actions.setDeviceStorageBlockedAssetCount(0));
     dispatch(photosSlice.actions.setAssetUploadErroredCount(await photosLocalDB.getAssetUploadErroredCount()));
     await dispatch(runDiscoveryThunk()).unwrap();
     const pending = getState().photos.pendingBackupAssets;
@@ -562,6 +563,7 @@ export const resumeBackupThunk = createAsyncThunk<void, void, { state: RootState
     dispatch(photosSlice.actions.setSyncStatus('idle'));
     await persistPhotosSettings({ ...state, isPaused: false });
     await photosLocalDB.clearUploadBlocks('device_storage');
+    dispatch(photosSlice.actions.setDeviceStorageBlockedAssetCount(0));
     dispatch(runBackupCycleThunk());
   },
 );
