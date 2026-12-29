@@ -112,3 +112,17 @@ describe('formatHeaderTime', () => {
     expect(toLocaleTimeStringSpy).toHaveBeenLastCalledWith('es', HEADER_TIME_OPTIONS);
   });
 });
+
+describe('byte sizes near unit boundaries', () => {
+  test('when a kilobyte value rounds to the next unit, then it is shown in megabytes', () => {
+    expect(formatBytes(1048575)).toBe('1.0 MB');
+  });
+
+  test('when a kilobyte value remains below the next unit after rounding, then it stays in kilobytes', () => {
+    expect(formatBytes(1048524)).toBe('1023.9 KB');
+  });
+
+  test('when a megabyte value rounds to the next unit, then it is shown in gigabytes', () => {
+    expect(formatBytes(1073741823)).toBe('1.00 GB');
+  });
+});
