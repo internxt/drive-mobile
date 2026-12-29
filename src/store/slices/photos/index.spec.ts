@@ -1,7 +1,9 @@
 import { photoPermissionService } from '@internxt-mobile/services/photos/photoPermissionService';
+import { AxiosResponseError } from '@internxt/sdk/dist/shared/types/errors';
 import { configureStore } from '@reduxjs/toolkit';
 import { AbortError } from 'src/network/errors';
 import asyncStorageService from 'src/services/AsyncStorageService';
+import { HTTP_PAYMENT_REQUIRED } from 'src/services/common/httpStatusCodes';
 import { networkMonitorService, NetworkState, NetworkStateType } from 'src/services/NetworkMonitorService';
 import { retryIncompleteBursts } from 'src/services/photos/burst/BurstUploadHandler';
 import { retryIncompleteLivePhotos } from 'src/services/photos/livePhoto/LivePhotoUploadHandler';
@@ -37,6 +39,14 @@ import photosReducer, {
 } from './index';
 import { hasPhotosFeatureAccess } from './selectors';
 import { completeSyncForAsset } from './thunks/upload';
+
+jest.mock('src/services/common/retryWithBackoff', () => {
+  const { retryWithBackoff } = jest.requireActual('src/services/common/retryWithBackoff');
+  return {
+    retryWithBackoff: (operation: () => Promise<unknown>, options: { delaysMs: number[] }) =>
+      retryWithBackoff(operation, { ...options, delaysMs: options.delaysMs.map(() => 0) }),
+  };
+});
 
 jest.mock('src/services/NetworkMonitorService', () => ({
   NetworkStateType: { WIFI: 'WIFI', CELLULAR: 'CELLULAR', NONE: 'NONE', UNKNOWN: 'UNKNOWN' },
@@ -1070,6 +1080,141 @@ describe('photos slice', () => {
       await store.dispatch(runBackupCycleThunk());
 
       expect(callOrder).toEqual(['restoreManifest', 'scanAll']);
+    });
+
+    describe('on a fresh install', () => {
+      const localAsset = { id: 'asset-1', filename: 'photo.jpg', modificationTime: 1 };
+      const folderError = new Error('Server unavailable');
+      const manifestError = new Error('Manifest download failed');
+      let hasLocalEntries: boolean;
+
+      beforeEach(() => {
+        hasLocalEntries = false;
+        mockPhotosLocalDB.hasAnyAssetSyncEntry.mockImplementation(async () => hasLocalEntries);
+        mockPhotosLocalDB.markPendingBulk.mockImplementation(async (entries) => {
+          hasLocalEntries = hasLocalEntries || entries.length > 0;
+        });
+        mockScanner.scanAll.mockResolvedValue([localAsset] as never);
+        mockDeduplicator.getAssetsToSync.mockResolvedValue({ newAssets: [localAsset], editedAssets: [] } as never);
+      });
+
+      const makeFreshStore = () => {
+        const store = makeStore();
+        store.dispatch(photosSlice.actions.setState({ enabled: true, permissionStatus: 'granted' }));
+        return store;
+      };
+
+      const setOffline = () =>
+        (networkMonitorService.getNetworkStateAsync as jest.Mock).mockResolvedValue({
+          type: NetworkStateType.NONE,
+          isConnected: false,
+          isInternetReachable: false,
+        });
+
+      const setOnline = () =>
+        (networkMonitorService.getNetworkStateAsync as jest.Mock).mockResolvedValue({
+          type: NetworkStateType.WIFI,
+          isConnected: true,
+          isInternetReachable: true,
+        });
+
+      test('when the device folder fails once, then it is requested again and the backup goes on in the same cycle', async () => {
+        mockPhotoDeviceManager.ensureDeviceFolder.mockRejectedValueOnce(folderError);
+
+        await makeFreshStore().dispatch(runBackupCycleThunk());
+
+        expect(mockPhotoSyncManifestService.restoreManifest).toHaveBeenCalledWith('mock-device-id');
+        expect(mockPhotosLocalDB.markPendingBulk).toHaveBeenCalled();
+      });
+
+      test('when the device folder keeps failing, then no photo is marked as pending and the cloud photos are still loaded', async () => {
+        mockPhotoDeviceManager.ensureDeviceFolder.mockRejectedValue(folderError);
+
+        await makeFreshStore().dispatch(runBackupCycleThunk());
+        await flushAsyncWork();
+
+        expect(mockPhotoDeviceManager.ensureDeviceFolder).toHaveBeenCalledTimes(3);
+        expect(mockPhotosLocalDB.markPendingBulk).not.toHaveBeenCalled();
+        expect(mockCloudBrowser.syncAllHistory).toHaveBeenCalled();
+      });
+
+      test('when the plan does not include photos, then the device folder is not requested again', async () => {
+        mockPhotoDeviceManager.ensureDeviceFolder.mockRejectedValue(
+          new AxiosResponseError('Payment required', 'POST /photos/devices', {
+            status: HTTP_PAYMENT_REQUIRED,
+          } as never),
+        );
+
+        await makeFreshStore().dispatch(runBackupCycleThunk());
+
+        expect(mockPhotoDeviceManager.ensureDeviceFolder).toHaveBeenCalledTimes(1);
+      });
+
+      test('when the manifest cannot be read but there is network, then the backup goes on without it', async () => {
+        mockPhotoSyncManifestService.restoreManifest.mockRejectedValue(manifestError);
+
+        await makeFreshStore().dispatch(runBackupCycleThunk());
+
+        expect(mockPhotosLocalDB.markPendingBulk).toHaveBeenCalled();
+      });
+
+      test('when the manifest cannot be read because there is no network, then the backup waits for the network', async () => {
+        setOffline();
+        mockPhotoSyncManifestService.restoreManifest.mockRejectedValue(manifestError);
+        const store = makeFreshStore();
+
+        await store.dispatch(runBackupCycleThunk());
+
+        expect(mockPhotosLocalDB.markPendingBulk).not.toHaveBeenCalled();
+        expect(store.getState().photos.syncStatus).toBe('paused-no-connection');
+      });
+
+      test('when the network is back but the device folder keeps failing, then the backup no longer shows that there is no network', async () => {
+        setOffline();
+        mockPhotoDeviceManager.ensureDeviceFolder.mockRejectedValue(folderError);
+        const store = makeFreshStore();
+        await store.dispatch(runBackupCycleThunk());
+        const offlineSyncStatus = store.getState().photos.syncStatus;
+        setOnline();
+
+        await store.dispatch(runBackupCycleThunk());
+
+        expect(offlineSyncStatus).toBe('paused-no-connection');
+        expect(store.getState().photos.syncStatus).toBe('idle');
+        expect(mockPhotosLocalDB.markPendingBulk).not.toHaveBeenCalled();
+      });
+
+      test.each([
+        { action: 'the next backup cycle runs', runSync: () => runBackupCycleThunk() },
+        { action: 'the user refreshes', runSync: () => forceRefreshThunk() },
+      ])(
+        'when the network is back and $action, then the manifest is restored before looking for new photos',
+        async ({ runSync }) => {
+          setOffline();
+          mockPhotoSyncManifestService.restoreManifest.mockRejectedValueOnce(manifestError);
+          const store = makeFreshStore();
+          await store.dispatch(runBackupCycleThunk());
+          await flushAsyncWork();
+          setOnline();
+
+          await store.dispatch(runSync());
+
+          expect(mockPhotoSyncManifestService.restoreManifest).toHaveBeenCalledTimes(2);
+          expect(mockPhotoSyncManifestService.restoreManifest.mock.invocationCallOrder[1]).toBeLessThan(
+            mockScanner.scanAll.mock.invocationCallOrder[0],
+          );
+        },
+      );
+
+      test('when the user refreshes and the device folder keeps failing, then the refresh fails and no photo is marked as pending', async () => {
+        mockPhotoDeviceManager.ensureDeviceFolder.mockRejectedValue(folderError);
+
+        await expect(makeFreshStore().dispatch(forceRefreshThunk()).unwrap()).rejects.toMatchObject({
+          name: 'PhotosLocalDbNotReadyError',
+        });
+
+        expect(mockPhotosLocalDB.markPendingBulk).not.toHaveBeenCalled();
+      });
     });
   });
 

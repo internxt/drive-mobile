@@ -42,6 +42,13 @@ export class PhotoDeviceAccountUnavailableError extends Error {
   }
 }
 
+export class PhotosLocalDbNotReadyError extends Error {
+  constructor() {
+    super('The photos local database could not be prepared to look for new photos');
+    this.name = 'PhotosLocalDbNotReadyError';
+  }
+}
+
 export class PhotoDeviceListTimeoutError extends Error {
   constructor() {
     super('The photos device list did not arrive in time');

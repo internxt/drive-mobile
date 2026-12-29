@@ -5,13 +5,14 @@ import asyncStorageService from 'src/services/AsyncStorageService';
 import errorService from 'src/services/ErrorService';
 import { networkMonitorService, NetworkStateType } from 'src/services/NetworkMonitorService';
 import { HTTP_PAYMENT_REQUIRED } from 'src/services/common/httpStatusCodes';
+import { retryWithBackoff } from 'src/services/common/retryWithBackoff';
 import { PhotoAssetScanner } from 'src/services/photos/PhotoAssetScanner';
 import { photoCloudBrowser } from 'src/services/photos/PhotoCloudBrowser';
 import { PhotoDeduplicator } from 'src/services/photos/PhotoDeduplicator';
 import { PhotoDeviceManager } from 'src/services/photos/PhotoDeviceId';
 import { photoSyncManifestService } from 'src/services/photos/PhotoSyncManifestService';
 import { PhotoUploadQueue } from 'src/services/photos/PhotoUploadQueue';
-import { PhotosDatabaseClosedError } from 'src/services/photos/errors';
+import { PhotosDatabaseClosedError, PhotosLocalDbNotReadyError } from 'src/services/photos/errors';
 import { BurstNativeModule } from 'src/services/photos/burst/BurstNativeModule';
 import { photosLocalDB } from 'src/services/photos/database/photosLocalDB';
 import { photosDeviceService } from 'src/services/photos/photosDeviceService';
@@ -234,18 +235,29 @@ export const checkPermissionRevocationThunk = createAsyncThunk<void, void, { sta
   },
 );
 
+const DEVICE_FOLDER_RETRY_DELAYS_MS = [1000, 2000];
+
+const hasDeviceFolder = ({ deviceId, photosBucket }: PhotosState): boolean => !!deviceId && !!photosBucket;
+
+const isPaymentRequiredError = (error: unknown): boolean =>
+  error instanceof AxiosResponseError && error.status === HTTP_PAYMENT_REQUIRED;
+
 export const initDeviceIdThunk = createAsyncThunk<string, void, { state: RootState }>(
   'photos/initDeviceId',
   async (_, { getState, dispatch }) => {
     try {
-      const { deviceId, bucket } = await PhotoDeviceManager.ensureDeviceFolder();
+      const { deviceId, bucket } = await retryWithBackoff(() => PhotoDeviceManager.ensureDeviceFolder(), {
+        delaysMs: hasDeviceFolder(getState().photos) ? [] : DEVICE_FOLDER_RETRY_DELAYS_MS,
+        shouldRetry: (error) => !isPaymentRequiredError(error),
+        context: '[Photos] Resolving the device folder',
+      });
       dispatch(photosSlice.actions.setDeviceId(deviceId));
       dispatch(photosSlice.actions.setPhotosBucket(bucket));
       await persistPhotosSettings(getState().photos);
       return deviceId;
     } catch (err) {
       logger.error('[Photos] Could not resolve the device folder', { error: err });
-      if (err instanceof AxiosResponseError && err.status === HTTP_PAYMENT_REQUIRED) {
+      if (isPaymentRequiredError(err)) {
         dispatch(paymentsActions.setPhotosAccess(false));
       }
       throw err;
@@ -268,6 +280,35 @@ export const restoreLocalDbFromManifestThunk = createAsyncThunk<void, void, { st
 
     logger.info('[Manifest] asset_sync is empty — checking for a same-device manifest to restore');
     await photoSyncManifestService.restoreManifest(deviceId);
+  },
+);
+
+/**
+ * Resolves the device folder and restores the local database from its manifest when it is empty.
+ * Returns false when there is no folder to upload to, or when the manifest could not be read because
+ * of the network. In both cases, without a usable network, the backup is left paused until it is back.
+ */
+const prepareLocalDbThunk = createAsyncThunk<boolean, void, { state: RootState }>(
+  'photos/prepareLocalDb',
+  async (_, { getState, dispatch }) => {
+    await dispatch(initDeviceIdThunk());
+    const restoreAction = await dispatch(restoreLocalDbFromManifestThunk());
+
+    const isFolderReady = hasDeviceFolder(getState().photos);
+    if (isFolderReady && !restoreLocalDbFromManifestThunk.rejected.match(restoreAction)) {
+      return true;
+    }
+
+    const networkState = await networkMonitorService.getNetworkStateAsync();
+    const { enabled, isPaused, networkCondition, syncStatus } = getState().photos;
+    const networkPauseStatus = evaluateNetworkPause(networkState, networkCondition);
+    const isWaitingForNetwork = syncStatus === 'paused-no-wifi' || syncStatus === 'paused-no-connection';
+    if (networkPauseStatus && enabled && !isPaused) {
+      dispatch(photosSlice.actions.setSyncStatus(networkPauseStatus));
+    } else if (!networkPauseStatus && isWaitingForNetwork) {
+      dispatch(photosSlice.actions.setSyncStatus('idle'));
+    }
+    return isFolderReady && networkPauseStatus === null;
   },
 );
 
@@ -406,8 +447,12 @@ export const forceRefreshThunk = createAsyncThunk<void, void, { state: RootState
     }
 
     logger.info('[ForceRefresh] Starting — dispatching cloud sync (force) + local discovery');
-    await dispatch(initDeviceIdThunk());
+    const isLocalDbReady = await dispatch(prepareLocalDbThunk()).unwrap();
     dispatch(runFullCloudHistorySyncThunk({ force: true }));
+
+    if (!isLocalDbReady) {
+      throw new PhotosLocalDbNotReadyError();
+    }
 
     await photosLocalDB.resetErrorsToPending();
     await photosLocalDB.resetPairedVideoAttempts();
@@ -452,10 +497,14 @@ export const runBackupCycleThunk = createAsyncThunk<void, void, { state: RootSta
     if (!enabled || !isPermissionActive(permissionStatus)) {
       return;
     }
-    await dispatch(initDeviceIdThunk());
-    await dispatch(restoreLocalDbFromManifestThunk());
+    const isLocalDbReady = await dispatch(prepareLocalDbThunk()).unwrap();
 
     dispatch(runFullCloudHistorySyncThunk());
+
+    if (!isLocalDbReady) {
+      logger.warn('[Photos] Backup cycle stopped: the local database is not ready yet');
+      return;
+    }
 
     await dispatch(runDiscoveryThunk());
     dispatch(photosSlice.actions.setAssetUploadErroredCount(await photosLocalDB.getAssetUploadErroredCount()));

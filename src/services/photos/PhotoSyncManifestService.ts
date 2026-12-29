@@ -7,6 +7,7 @@ import asyncStorageService from 'src/services/AsyncStorageService';
 import { logger } from 'src/services/common';
 import { HTTP_CONFLICT } from 'src/services/common/httpStatusCodes';
 import { uploadService } from 'src/services/common/network/upload/upload.service';
+import { retryWithBackoff } from 'src/services/common/retryWithBackoff';
 import { driveFileService } from 'src/services/drive/file/driveFile.service';
 import { driveFolderService } from 'src/services/drive/folder/driveFolder.service';
 import fileSystemService from 'src/services/FileSystemService';
@@ -21,6 +22,7 @@ const MANIFEST_TYPE = 'json';
 
 const MANIFEST_CHECKPOINT_TTL_MS = 5 * 60 * 1000;
 const MANIFEST_CHECKPOINT_ASSET_THRESHOLD = 100;
+const MANIFEST_RESTORE_RETRY_DELAYS_MS = [1000, 2000];
 
 interface PhotoSyncManifest {
   schemaVersion: number;
@@ -110,13 +112,18 @@ class PhotoSyncManifestService {
   /**
    * Downloads device's manifest from Drive and restores into `asset_sync` the
    * entries whose asset still exists in the local gallery. Concurrent calls share the same
-   * in-flight restore. Returns the restored count, or null if nothing was restored or it failed.
+   * in-flight restore. Returns the restored count, or null if there is no usable manifest. Throws when
+   * the manifest could not be read after several attempts.
    */
   async restoreManifest(deviceId: string): Promise<{ restoredCount: number } | null> {
     if (this.inFlightRestore) {
       return this.inFlightRestore;
     }
-    this.inFlightRestore = this.restoreManifestFromDrive(deviceId).finally(() => {
+    this.inFlightRestore = retryWithBackoff(() => this.restoreManifestFromDrive(deviceId), {
+      delaysMs: MANIFEST_RESTORE_RETRY_DELAYS_MS,
+      shouldRetry: () => true,
+      context: `${TAG} Manifest restore`,
+    }).finally(() => {
       this.inFlightRestore = null;
     });
 
@@ -230,7 +237,7 @@ class PhotoSyncManifestService {
       return { restoredCount: restorableEntries.length };
     } catch (error) {
       logger.error(TAG, `Failed to restore manifest: ${error}`);
-      return null;
+      throw error;
     } finally {
       if (tempPath) await fileSystemService.unlinkIfExists(tempPath);
     }
