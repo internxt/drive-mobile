@@ -124,13 +124,13 @@ class PhotoDeviceIdentityStore {
   }
 
   /**
-   * Reads and parses the stored entries.
+   * Reads and parses the stored entries. Throws when secure storage cannot be read.
    *
    * @returns The stored identities, most recently used first, or an empty array if there are
    * none or the stored value is corrupted.
    */
   private async readEntries(): Promise<PhotoDeviceIdentity[]> {
-    const storedDeviceIdentities = await secureStorageService.getItem(PHOTOS_DEVICE_IDENTITY_KEY);
+    const storedDeviceIdentities = await secureStorageService.getItemOrThrow(PHOTOS_DEVICE_IDENTITY_KEY);
     if (!storedDeviceIdentities) {
       return [];
     }

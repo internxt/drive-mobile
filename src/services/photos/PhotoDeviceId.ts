@@ -8,11 +8,12 @@ import asyncStorageService from 'src/services/AsyncStorageService';
 import { logger } from 'src/services/common';
 import { HTTP_FORBIDDEN } from 'src/services/common/httpStatusCodes';
 import secureStorageService from 'src/services/SecureStorageService';
-import { PhotoDeviceNameConflictError } from './errors';
+import { PhotoDeviceAccountUnavailableError, PhotoDeviceNameConflictError } from './errors';
 import { PHOTOS_DEVICE_KEY, photoDeviceIdentityStore } from './PhotoDeviceIdentityStore';
 import { photosDeviceService } from './photosDeviceService';
 
 const TAG = '[PhotoDeviceManager]';
+const DEVICE_KEY_SUFFIX_PATTERN = / \(([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)$/i;
 
 export interface PhotoDeviceInfo {
   deviceId: string;
@@ -20,21 +21,10 @@ export interface PhotoDeviceInfo {
   bucket: string;
 }
 
-const getOrGenerateFallbackKey = async (): Promise<string> => {
-  const stored = await secureStorageService.getItem(PHOTOS_DEVICE_KEY);
-  if (stored) {
-    return stored;
-  }
-  const generated = uuid.v4() as string;
-  await secureStorageService.setItem(PHOTOS_DEVICE_KEY, generated);
-  logger.warn(TAG, `No stable device key available — generated fallback key=${generated}`);
-  return generated;
-};
-
 /**
- * Returns a stable, opaque per-device identifier.
+ * Returns a stable, opaque per-device identifier. Throws when secure storage cannot be read or written.
  * - Android: androidId
- * - iOS: identifierForVendor
+ * - iOS: the stored key, or identifierForVendor stored the first time
  * - Fallback: UUID generated once and persisted in SecureStorage
  *
  * @returns The device's unique identifier.
@@ -45,13 +35,31 @@ const getDeviceUniqueId = async (): Promise<string> => {
     if (androidId) {
       return androidId;
     }
-  } else {
-    const idfv = await Application.getIosIdForVendorAsync();
-    if (idfv) {
-      return idfv;
-    }
   }
-  return getOrGenerateFallbackKey();
+
+  const storedDeviceKey = await secureStorageService.getItemOrThrow(PHOTOS_DEVICE_KEY);
+  if (storedDeviceKey) {
+    return storedDeviceKey;
+  }
+
+  const vendorId = Platform.OS === 'ios' ? await Application.getIosIdForVendorAsync() : null;
+  const newDeviceKey = vendorId ?? (uuid.v4() as string);
+  await secureStorageService.setItem(PHOTOS_DEVICE_KEY, newDeviceKey);
+  logger.info(TAG, `Stored new device key=${newDeviceKey} (${vendorId ? 'identifierForVendor' : 'generated'})`);
+  return newDeviceKey;
+};
+
+/** On iOS, stores the identifier found in the folder name as the device key, unless one is already stored. */
+const storeDeviceKeyFromFolderName = async (folderName: string): Promise<void> => {
+  if (Platform.OS !== 'ios') {
+    return;
+  }
+  const folderDeviceKey = DEVICE_KEY_SUFFIX_PATTERN.exec(folderName)?.[1];
+  if (!folderDeviceKey || (await secureStorageService.getItemOrThrow(PHOTOS_DEVICE_KEY))) {
+    return;
+  }
+  await secureStorageService.setItem(PHOTOS_DEVICE_KEY, folderDeviceKey);
+  logger.info(TAG, `Stored device key=${folderDeviceKey} from the reused folder`);
 };
 
 const getDisplayName = (): string | null =>
@@ -96,13 +104,17 @@ class PhotoDeviceManagerService {
   /**
    * Resolves the device folder: reuses a stored identity valid for the current account
    * if one exists and still exists on the backend, otherwise creates a new folder.
+   * Throws without creating anything when the account or the stored identity cannot be read.
    *
    * @returns The resolved device folder info.
    */
   private async resolveDeviceFolder(): Promise<PhotoDeviceInfo> {
     const currentEmail = (await asyncStorageService.getUser())?.email;
+    if (!currentEmail) {
+      throw new PhotoDeviceAccountUnavailableError();
+    }
     const currentModel = getDisplayName();
-    logger.info(TAG, `Resolving device folder for email=${currentEmail ?? 'unknown'} model="${currentModel}"`);
+    logger.info(TAG, `Resolving device folder for email=${currentEmail} model="${currentModel}"`);
 
     const deviceIdentity = await photoDeviceIdentityStore.getValidFor(currentEmail, currentModel);
     if (deviceIdentity) {
@@ -128,7 +140,10 @@ class PhotoDeviceManagerService {
       if (err instanceof PhotoDeviceNameConflictError) {
         logger.info(TAG, `Device key "${deviceKey}" already exists (409) — adopting by uniqueId`);
         const devices = await photosDeviceService.listDevices();
-        const device = devices.find((device) => device.plainName.includes(uniqueId) && device.status === 'EXISTS');
+        const activeDevices = devices.filter((device) => device.status === 'EXISTS');
+        const device =
+          activeDevices.find((device) => device.plainName === deviceKey) ??
+          activeDevices.find((device) => device.plainName.includes(uniqueId));
         if (device) {
           await this.persistIdentity(device.uuid, currentEmail, currentModel);
           logger.info(TAG, `Adopted device folder uuid=${device.uuid} bucket=${device.bucket}`);
@@ -145,19 +160,20 @@ class PhotoDeviceManagerService {
    * clears the stored identity for the current account.
    *
    * @param candidateUuid - Backend device folder uuid to verify and reuse.
-   * @param currentEmail - Email of the currently logged-in account, or undefined if unknown.
+   * @param currentEmail - Email of the currently logged-in account.
    * @param currentModel - Display name of the current device, or null if unknown.
    * @returns The reused device folder info, or null if the candidate can't be reused.
    */
   private async tryReuseCandidate(
     candidateUuid: string,
-    currentEmail: string | undefined,
+    currentEmail: string,
     currentModel: string | null,
   ): Promise<PhotoDeviceInfo | null> {
     try {
       const existingDevice = await photosDeviceService.getDevice(candidateUuid);
       if (existingDevice?.status === 'EXISTS') {
         await this.persistIdentity(existingDevice.uuid, currentEmail, currentModel);
+        await storeDeviceKeyFromFolderName(existingDevice.plainName);
         logger.info(
           TAG,
           `Reusing device folder uuid=${existingDevice.uuid} key="${existingDevice.plainName}" bucket=${existingDevice.bucket}`,
@@ -169,9 +185,7 @@ class PhotoDeviceManagerService {
     } catch (err) {
       if (err instanceof AxiosResponseError && err.status === HTTP_FORBIDDEN) {
         logger.warn(TAG, `getDevice 403 for uuid=${candidateUuid} — device belongs to another account, clearing`);
-        if (currentEmail) {
-          await photoDeviceIdentityStore.clearAccount(currentEmail);
-        }
+        await photoDeviceIdentityStore.clearAccount(currentEmail);
         return null;
       }
       throw err;
@@ -179,23 +193,14 @@ class PhotoDeviceManagerService {
   }
 
   /**
-   * Saves the identity binding this device folder to the current account. No-op if
-   * there is no current account email to key the entry by.
+   * Saves the identity binding this device folder to the current account.
    *
    * @param deviceId - Backend device folder uuid to persist.
-   * @param currentEmail - Email of the currently logged-in account, or undefined if unknown.
+   * @param currentEmail - Email of the currently logged-in account.
    * @param currentModel - Display name of the current device, or null if unknown.
-   * @returns A promise that resolves once the identity has been persisted (or skipped).
+   * @returns A promise that resolves once the identity has been persisted.
    */
-  private async persistIdentity(
-    deviceId: string,
-    currentEmail: string | undefined,
-    currentModel: string | null,
-  ): Promise<void> {
-    if (!currentEmail) {
-      logger.warn(TAG, `No current account email available — skipping identity persistence for uuid=${deviceId}`);
-      return;
-    }
+  private async persistIdentity(deviceId: string, currentEmail: string, currentModel: string | null): Promise<void> {
     await photoDeviceIdentityStore.save({ deviceId, email: currentEmail, model: currentModel ?? '' });
   }
 }

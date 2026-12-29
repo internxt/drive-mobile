@@ -49,6 +49,27 @@ describe('SecureStorageService', () => {
     })) as any;
   });
 
+  describe('When a missing value must be told apart from a failed read', () => {
+    test('when the value is stored, then it is returned', async () => {
+      mockedSecureStore.getItemAsync.mockResolvedValueOnce('testValue');
+
+      await expect(secureStorageService.getItemOrThrow('testKey')).resolves.toBe('testValue');
+    });
+
+    test('when the value does not exist, then null is returned', async () => {
+      mockedSecureStore.getItemAsync.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+
+      await expect(secureStorageService.getItemOrThrow('testKey')).resolves.toBeNull();
+    });
+
+    test('when secure storage cannot be read, then the failure is reported', async () => {
+      const storageReadError = new Error('Secure storage is locked');
+      mockedSecureStore.getItemAsync.mockRejectedValueOnce(storageReadError);
+
+      await expect(secureStorageService.getItemOrThrow('testKey')).rejects.toThrow(storageReadError);
+    });
+  });
+
   describe('When storing regular items', () => {
     it('Should store a regular item in SecureStore', async () => {
       mockedSecureStore.setItemAsync.mockResolvedValueOnce(undefined);

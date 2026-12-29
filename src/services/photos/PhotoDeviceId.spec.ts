@@ -3,7 +3,7 @@ import * as Application from 'expo-application';
 import { Platform } from 'react-native';
 import asyncStorageService from 'src/services/AsyncStorageService';
 import secureStorageService from 'src/services/SecureStorageService';
-import { PhotoDeviceNameConflictError } from './errors';
+import { PhotoDeviceAccountUnavailableError, PhotoDeviceNameConflictError } from './errors';
 import { PhotoDeviceManager } from './PhotoDeviceId';
 import { photoDeviceIdentityStore } from './PhotoDeviceIdentityStore';
 import { photosDeviceService } from './photosDeviceService';
@@ -26,7 +26,7 @@ jest.mock('expo-device', () => ({
 jest.mock('src/services/SecureStorageService', () => ({
   __esModule: true,
   default: {
-    getItem: jest.fn(),
+    getItemOrThrow: jest.fn(),
     setItem: jest.fn(),
   },
 }));
@@ -56,7 +56,7 @@ jest.mock('./PhotoDeviceIdentityStore', () => ({
   },
 }));
 
-const mockGetItem = secureStorageService.getItem as jest.Mock;
+const mockGetItemOrThrow = secureStorageService.getItemOrThrow as jest.Mock;
 const mockSetItem = secureStorageService.setItem as jest.Mock;
 const mockGetUser = asyncStorageService.getUser as jest.Mock;
 const mockGetDevice = photosDeviceService.getDevice as jest.Mock;
@@ -82,6 +82,7 @@ const CURRENT_USER_EMAIL = 'user@internxt.com';
 beforeEach(() => {
   jest.clearAllMocks();
   mockSetItem.mockResolvedValue(undefined);
+  mockGetItemOrThrow.mockResolvedValue(null);
   mockGetUser.mockResolvedValue({ email: CURRENT_USER_EMAIL });
   mockGetValidFor.mockResolvedValue(null);
   setPlatform('android');
@@ -239,6 +240,107 @@ describe('PhotoDeviceManager.ensureDeviceFolder — no identity to reuse', () =>
     });
   });
 
+  describe('on iOS when the system identifier changes', () => {
+    const ORIGINAL_DEVICE_KEY = '11111111-AAAA-4AAA-8AAA-111111111111';
+    const ORIGINAL_FOLDER_NAME = `iPhone 15 (${ORIGINAL_DEVICE_KEY})`;
+    const storedIdentity = { deviceId: 'folder-uuid-123', email: CURRENT_USER_EMAIL, model: 'iPhone 15' };
+
+    beforeEach(() => setPlatform('ios'));
+
+    test('when nothing is stored yet, then the system identifier is stored before the folder is created', async () => {
+      mockCreateDevice.mockResolvedValue(makeDevice('iPhone 15 (test-idfv)'));
+
+      await PhotoDeviceManager.ensureDeviceFolder();
+
+      expect(mockSetItem).toHaveBeenCalledWith('photos-device-key', 'test-idfv');
+      expect(mockSetItem.mock.invocationCallOrder[0]).toBeLessThan(mockCreateDevice.mock.invocationCallOrder[0]);
+    });
+
+    test('when an identifier is already stored, then the account without a stored folder gets its original folder back', async () => {
+      mockGetItemOrThrow.mockResolvedValue(ORIGINAL_DEVICE_KEY);
+      mockCreateDevice.mockRejectedValue(new PhotoDeviceNameConflictError(ORIGINAL_FOLDER_NAME));
+      mockListDevices.mockResolvedValue([makeDevice(ORIGINAL_FOLDER_NAME)]);
+
+      const deviceFolder = await PhotoDeviceManager.ensureDeviceFolder();
+
+      expect(mockCreateDevice).toHaveBeenCalledWith(ORIGINAL_FOLDER_NAME);
+      expect(deviceFolder.deviceId).toBe('folder-uuid-123');
+      expect(mockSetItem).not.toHaveBeenCalled();
+    });
+
+    test('when the previous phone left a folder with the same identifier, then the folder named after the current phone is recovered', async () => {
+      const previousPhoneFolder = {
+        ...makeDevice(`iPhone 14 (${ORIGINAL_DEVICE_KEY})`),
+        uuid: 'previous-phone-folder',
+      };
+      mockGetItemOrThrow.mockResolvedValue(ORIGINAL_DEVICE_KEY);
+      mockCreateDevice.mockRejectedValue(new PhotoDeviceNameConflictError(ORIGINAL_FOLDER_NAME));
+      mockListDevices.mockResolvedValue([previousPhoneFolder, makeDevice(ORIGINAL_FOLDER_NAME)]);
+
+      const deviceFolder = await PhotoDeviceManager.ensureDeviceFolder();
+
+      expect(deviceFolder.deviceId).toBe('folder-uuid-123');
+    });
+
+    test('when an existing folder is reused and no identifier is stored, then the one in the folder name is stored', async () => {
+      mockGetValidFor.mockResolvedValue(storedIdentity);
+      mockGetDevice.mockResolvedValue(makeDevice(ORIGINAL_FOLDER_NAME));
+
+      await PhotoDeviceManager.ensureDeviceFolder();
+
+      expect(mockSetItem).toHaveBeenCalledWith('photos-device-key', ORIGINAL_DEVICE_KEY);
+    });
+
+    test('when an existing folder is reused and an identifier is already stored, then it is kept', async () => {
+      mockGetItemOrThrow.mockResolvedValue('already-stored-key');
+      mockGetValidFor.mockResolvedValue(storedIdentity);
+      mockGetDevice.mockResolvedValue(makeDevice(ORIGINAL_FOLDER_NAME));
+
+      await PhotoDeviceManager.ensureDeviceFolder();
+
+      expect(mockSetItem).not.toHaveBeenCalled();
+    });
+
+    test('when the reused folder has a name without an identifier, then nothing is stored', async () => {
+      mockGetValidFor.mockResolvedValue(storedIdentity);
+      mockGetDevice.mockResolvedValue(makeDevice('Test Device (old)'));
+
+      await PhotoDeviceManager.ensureDeviceFolder();
+
+      expect(mockSetItem).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('when the stored information cannot be read', () => {
+    const storageReadError = new Error('Secure storage is locked');
+
+    beforeEach(() => setPlatform('ios'));
+
+    test('when the stored folder cannot be read, then no folder is created', async () => {
+      mockGetValidFor.mockRejectedValueOnce(storageReadError);
+
+      await expect(PhotoDeviceManager.ensureDeviceFolder()).rejects.toThrow(storageReadError);
+
+      expect(mockCreateDevice).not.toHaveBeenCalled();
+    });
+
+    test('when the stored identifier cannot be read, then no folder is created', async () => {
+      mockGetItemOrThrow.mockRejectedValueOnce(storageReadError);
+
+      await expect(PhotoDeviceManager.ensureDeviceFolder()).rejects.toThrow(storageReadError);
+
+      expect(mockCreateDevice).not.toHaveBeenCalled();
+    });
+
+    test('when the current account is unknown, then no folder is created', async () => {
+      mockGetUser.mockResolvedValue(null);
+
+      await expect(PhotoDeviceManager.ensureDeviceFolder()).rejects.toThrow(PhotoDeviceAccountUnavailableError);
+
+      expect(mockCreateDevice).not.toHaveBeenCalled();
+    });
+  });
+
   describe('when no hardware id or device name is available', () => {
     beforeEach(() => {
       setPlatform('android');
@@ -246,7 +348,7 @@ describe('PhotoDeviceManager.ensureDeviceFolder — no identity to reuse', () =>
     });
 
     test('when no device key is stored either, then a uuid is generated, persisted and used as device key', async () => {
-      mockGetItem.mockResolvedValue(null);
+      mockGetItemOrThrow.mockResolvedValue(null);
       mockCreateDevice.mockResolvedValue(makeDevice('Internxt iPhone (generated-uuid-fallback)'));
 
       await PhotoDeviceManager.ensureDeviceFolder();
@@ -256,7 +358,7 @@ describe('PhotoDeviceManager.ensureDeviceFolder — no identity to reuse', () =>
     });
 
     test('when a previously generated key is already stored, then it is reused without generating a new one', async () => {
-      mockGetItem.mockResolvedValue('previously-generated-key');
+      mockGetItemOrThrow.mockResolvedValue('previously-generated-key');
       mockCreateDevice.mockResolvedValue(makeDevice('Internxt iPhone (previously-generated-key)'));
 
       await PhotoDeviceManager.ensureDeviceFolder();

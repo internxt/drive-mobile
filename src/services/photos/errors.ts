@@ -35,6 +35,13 @@ export class PhotoDeviceNameConflictError extends Error {
   }
 }
 
+export class PhotoDeviceAccountUnavailableError extends Error {
+  constructor() {
+    super('The current account could not be read, so its photos device folder cannot be resolved');
+    this.name = 'PhotoDeviceAccountUnavailableError';
+  }
+}
+
 export class PhotoDeviceListTimeoutError extends Error {
   constructor() {
     super('The photos device list did not arrive in time');
