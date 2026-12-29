@@ -85,7 +85,7 @@
     "expo-status-bar": "~57.0.1",
     "expo-system-ui": "~57.0.4",
     "expo-updates": "~57.0.28",
-    "htmlparser2": "^10.1.0",
+    "htmlparser2": "^12.0.0",
     "internxt-crypto": "1.6.1",
     "intl": "^1.2.5",
     "jail-monkey": "^2.8.3",
@@ -190,7 +190,9 @@
     "postcss": "^8.5.23",
     "socket.io-client/engine.io-client/ws": "^8.21.0",
     "axios": "1.22.0",
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.2",
+    "css-select": "^7.0.0",
+    "css-what": "^8.1.0",
     "cross-spawn": "^7.1.2"
   },
   "expo": {
