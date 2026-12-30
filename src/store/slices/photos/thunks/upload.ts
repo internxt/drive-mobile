@@ -431,7 +431,8 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
           .uploadManifest(deviceId, photosBucket)
           .catch((err) => logger.error('[Upload] Failed to upload sync manifest', err));
       }
-      if (!finalIsPaused && finalDisabledReason === null && hasUploadSomeAssets && (await hasRemainingAssets())) {
+      const canRestartCycle = !uploadCycleAbortSignal.aborted && !finalIsPaused && finalDisabledReason === null;
+      if (canRestartCycle && hasUploadSomeAssets && (await hasRemainingAssets())) {
         logger.info('[Upload] Work remains after this cycle — restarting');
         dispatch(runBackupCycleThunk());
       }

@@ -1,4 +1,5 @@
 import { photoPermissionService } from '@internxt-mobile/services/photos/photoPermissionService';
+import { photoBackupAlbums } from 'src/services/photos/PhotoBackupAlbums';
 import { AxiosResponseError } from '@internxt/sdk/dist/shared/types/errors';
 import { configureStore } from '@reduxjs/toolkit';
 import { AbortError } from 'src/network/errors';
@@ -34,6 +35,7 @@ import photosReducer, {
   runFullCloudHistorySyncThunk,
   runUploadThunk,
   setNetworkConditionThunk,
+  setSelectedAlbumsThunk,
   signOutThunk,
   uploadAssetsManuallyThunk,
 } from './index';
@@ -156,6 +158,7 @@ jest.mock('src/services/photos/database/photosLocalDB', () => ({
     getIncompleteLivePhotos: jest.fn().mockResolvedValue([]),
     resetPairedVideoAttempts: jest.fn().mockResolvedValue(undefined),
     cleanupOrphanedAssetSync: jest.fn().mockResolvedValue(0),
+    removeQueuedAssetsExcept: jest.fn().mockResolvedValue(0),
     resetErrorsToPending: jest.fn().mockResolvedValue(undefined),
     getAssetUploadErroredCount: jest.fn().mockResolvedValue(0),
     hasAnyAssetSyncEntry: jest.fn().mockResolvedValue(true),
@@ -301,6 +304,7 @@ describe('photos slice', () => {
       disabledReason: null,
       sessionCompletedAssetIds: [],
       assetUploadErroredCount: 0,
+      selectedAlbumIds: null,
     };
     mockAsyncStorage.getItem.mockResolvedValueOnce(JSON.stringify(saved));
 
@@ -579,6 +583,119 @@ describe('photos slice', () => {
 
     expect(store.getState().photos.pendingBackupAssets).toBe(2);
     expect(store.getState().photos.syncStatus).toBe('idle');
+  });
+
+  test('when only some folders are selected, then only their photos are queued and the rest leave the queue', async () => {
+    const selectedAsset = { id: 'asset-1', albumId: 'camera' };
+    const unselectedAsset = { id: 'asset-2', albumId: 'screenshots' };
+    const store = makeStore();
+    store.dispatch(
+      photosSlice.actions.setState({ enabled: true, permissionStatus: 'granted', selectedAlbumIds: ['camera'] }),
+    );
+    mockScanner.scanAll.mockResolvedValueOnce([selectedAsset, unselectedAsset] as never);
+    const filterSpy = jest
+      .spyOn(photoBackupAlbums, 'filterAssetsInSelectedAlbums')
+      .mockResolvedValueOnce([selectedAsset] as never);
+
+    await store.dispatch(runDiscoveryThunk());
+
+    expect(filterSpy).toHaveBeenCalledWith([selectedAsset, unselectedAsset], ['camera']);
+    expect(mockDeduplicator.getAssetsToSync).toHaveBeenCalledWith([selectedAsset]);
+    expect(mockPhotosLocalDB.removeQueuedAssetsExcept).toHaveBeenCalledWith(new Set(['asset-1']));
+    expect(photoCloudBrowser.cleanupOrphanedAssetSync).toHaveBeenCalledWith(new Set(['asset-1', 'asset-2']), null);
+    filterSpy.mockRestore();
+  });
+
+  describe('changing the folders included in the backup', () => {
+    const cameraAsset = { id: 'asset-1', albumId: 'camera' };
+    const screenshotAsset = { id: 'asset-2', albumId: 'screenshots' };
+    let filterSpy: jest.SpyInstance;
+
+    const makeStoreWithSelection = (state: Partial<PhotosState> = {}) => {
+      const store = makeStore();
+      store.dispatch(
+        photosSlice.actions.setState({
+          enabled: true,
+          permissionStatus: 'granted',
+          deviceId: 'device-1',
+          photosBucket: 'bucket-1',
+          selectedAlbumIds: ['camera'],
+          ...state,
+        }),
+      );
+      return store;
+    };
+
+    beforeEach(() => {
+      mockPermissionService.getStatus.mockResolvedValue('granted');
+      mockScanner.scanAll.mockResolvedValue([cameraAsset, screenshotAsset] as never);
+      filterSpy = jest.spyOn(photoBackupAlbums, 'filterAssetsInSelectedAlbums').mockResolvedValue([]);
+    });
+
+    afterEach(() => {
+      filterSpy.mockRestore();
+      mockScanner.scanAll.mockResolvedValue([]);
+    });
+
+    test('when the folders have not changed, then nothing is saved and no backup starts', async () => {
+      const store = makeStoreWithSelection();
+      mockAsyncStorage.saveItem.mockClear();
+
+      await store.dispatch(setSelectedAlbumsThunk(['camera']));
+      await flushAsyncWork();
+
+      expect(mockAsyncStorage.saveItem).not.toHaveBeenCalled();
+      expect(mockScanner.scanAll).not.toHaveBeenCalled();
+    });
+
+    test('when the backup is off, then the folders are saved and no backup starts', async () => {
+      const store = makeStoreWithSelection({ enabled: false });
+
+      await store.dispatch(setSelectedAlbumsThunk(['screenshots']));
+      await flushAsyncWork();
+
+      expect(getPersistedState().selectedAlbumIds).toEqual(['screenshots']);
+      expect(mockScanner.scanAll).not.toHaveBeenCalled();
+    });
+
+    test('when photos are being uploaded, then the upload stops before scanning with the new folders', async () => {
+      const store = makeStoreWithSelection({ syncStatus: 'uploading' });
+      const uploadSignal = PhotoUploadQueue.beginCycle();
+
+      const selectionChange = store.dispatch(setSelectedAlbumsThunk(['screenshots']));
+      await flushAsyncWork();
+      expect(uploadSignal.aborted).toBe(true);
+      expect(filterSpy).not.toHaveBeenCalled();
+
+      store.dispatch(photosSlice.actions.setSyncStatus('synced'));
+      PhotoUploadQueue.endCycle();
+      await selectionChange;
+      await flushAsyncWork();
+      expect(filterSpy).toHaveBeenCalledTimes(1);
+      expect(filterSpy).toHaveBeenCalledWith(expect.anything(), ['screenshots']);
+    });
+
+    test('when the photos are being scanned, then they are scanned again with the new folders', async () => {
+      const store = makeStoreWithSelection();
+      filterSpy.mockImplementationOnce(async () => {
+        await store.dispatch(setSelectedAlbumsThunk(['screenshots']));
+        return [];
+      });
+
+      await store.dispatch(runBackupCycleThunk());
+
+      expect(filterSpy.mock.calls.map(([, albumIds]) => albumIds)).toEqual([['camera'], ['screenshots']]);
+    });
+
+    test('when access to the photos is limited on iOS, then every allowed photo is backed up', async () => {
+      const store = makeStoreWithSelection({ permissionStatus: 'limited' });
+
+      await store.dispatch(runDiscoveryThunk());
+
+      expect(filterSpy).toHaveBeenCalledWith([cameraAsset, screenshotAsset], null);
+      expect(mockPhotosLocalDB.removeQueuedAssetsExcept).not.toHaveBeenCalled();
+      expect(store.getState().photos.selectedAlbumIds).toEqual(['camera']);
+    });
   });
 
   test('when no photos are found on the device, then zero photos are pending and the status returns to idle', async () => {
@@ -1857,6 +1974,30 @@ describe('photos slice', () => {
       await flushAsyncWork();
 
       expect(mockPhotoDeviceManager.ensureDeviceFolder).toHaveBeenCalled();
+    });
+
+    test('when a cycle that made progress is stopped, then it does not restart by itself', async () => {
+      mockPhotosLocalDB.getPendingAssets.mockResolvedValue([{ assetId: 'a1', status: 'pending' }] as never);
+      mockScanner.getAssetsByIds.mockResolvedValue([{ id: 'a1', modificationTime: 1 }] as never);
+      mockUploadQueue.start.mockImplementationOnce(async (jobs, deviceId, bucket, callbacks) => {
+        await callbacks.onAssetDone?.('a1', { photoUuid: 'u1' } as never, 1);
+        PhotoUploadQueue.abortAll();
+      });
+      const store = makeStore();
+      store.dispatch(
+        photosSlice.actions.setState({
+          enabled: true,
+          permissionStatus: 'granted',
+          deviceId: 'device-1',
+          photosBucket: 'photos-bucket-1',
+          networkCondition: 'wifi-and-data',
+        }),
+      );
+
+      await store.dispatch(runUploadThunk());
+      await flushAsyncWork();
+
+      expect(mockPhotoDeviceManager.ensureDeviceFolder).not.toHaveBeenCalled();
     });
 
     test('when an upload cycle finishes assets, then the sync manifest is uploaded for that device', async () => {
