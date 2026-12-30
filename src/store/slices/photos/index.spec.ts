@@ -158,7 +158,7 @@ jest.mock('src/services/photos/database/photosLocalDB', () => ({
     getIncompleteLivePhotos: jest.fn().mockResolvedValue([]),
     resetPairedVideoAttempts: jest.fn().mockResolvedValue(undefined),
     cleanupOrphanedAssetSync: jest.fn().mockResolvedValue(0),
-    removeQueuedAssetsExcept: jest.fn().mockResolvedValue(0),
+    removePendingAssetsExcept: jest.fn().mockResolvedValue(0),
     resetErrorsToPending: jest.fn().mockResolvedValue(undefined),
     getAssetUploadErroredCount: jest.fn().mockResolvedValue(0),
     hasAnyAssetSyncEntry: jest.fn().mockResolvedValue(true),
@@ -585,7 +585,7 @@ describe('photos slice', () => {
     expect(store.getState().photos.syncStatus).toBe('idle');
   });
 
-  test('when only some folders are selected, then only their photos are queued and the rest leave the queue', async () => {
+  test('when only some folders are selected, then only their photos are pending and the rest leave the pending list', async () => {
     const selectedAsset = { id: 'asset-1', albumId: 'camera' };
     const unselectedAsset = { id: 'asset-2', albumId: 'screenshots' };
     const store = makeStore();
@@ -601,7 +601,7 @@ describe('photos slice', () => {
 
     expect(filterSpy).toHaveBeenCalledWith([selectedAsset, unselectedAsset], ['camera']);
     expect(mockDeduplicator.getAssetsToSync).toHaveBeenCalledWith([selectedAsset]);
-    expect(mockPhotosLocalDB.removeQueuedAssetsExcept).toHaveBeenCalledWith(new Set(['asset-1']));
+    expect(mockPhotosLocalDB.removePendingAssetsExcept).toHaveBeenCalledWith(new Set(['asset-1']));
     expect(photoCloudBrowser.cleanupOrphanedAssetSync).toHaveBeenCalledWith(new Set(['asset-1', 'asset-2']), null);
     filterSpy.mockRestore();
   });
@@ -693,7 +693,7 @@ describe('photos slice', () => {
       await store.dispatch(runDiscoveryThunk());
 
       expect(filterSpy).toHaveBeenCalledWith([cameraAsset, screenshotAsset], null);
-      expect(mockPhotosLocalDB.removeQueuedAssetsExcept).not.toHaveBeenCalled();
+      expect(mockPhotosLocalDB.removePendingAssetsExcept).not.toHaveBeenCalled();
       expect(store.getState().photos.selectedAlbumIds).toEqual(['camera']);
     });
   });

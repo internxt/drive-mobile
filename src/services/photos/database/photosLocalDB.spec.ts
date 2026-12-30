@@ -1137,10 +1137,10 @@ describe('photosLocalDB cloud asset methods', () => {
     });
   });
 
-  test('when some folders are left out of the backup, then only their queued photos are removed', async () => {
+  test('when some folders are left out of the backup, then only their pending photos are removed', async () => {
     mockSqlite.getAllAsync.mockResolvedValueOnce([{ asset_id: 'asset-1' }, { asset_id: 'asset-2' }] as never);
 
-    const removedCount = await photosLocalDB.removeQueuedAssetsExcept(new Set(['asset-1']));
+    const removedCount = await photosLocalDB.removePendingAssetsExcept(new Set(['asset-1']));
 
     const [, selectStatement] = mockSqlite.getAllAsync.mock.calls[0];
     expect(selectStatement).toContain('remote_file_id IS NULL');
@@ -1667,6 +1667,7 @@ describe('photosLocalDB while closed', () => {
       PhotosDatabaseClosedError,
     );
     await expect(photosLocalDB.deleteDayFolders([])).rejects.toBeInstanceOf(PhotosDatabaseClosedError);
+    await expect(photosLocalDB.removePendingAssetsExcept(new Set())).rejects.toBeInstanceOf(PhotosDatabaseClosedError);
 
     expect(mockSqlite.executeSql).not.toHaveBeenCalled();
     expect(mockSqlite.executeBulk).not.toHaveBeenCalled();
