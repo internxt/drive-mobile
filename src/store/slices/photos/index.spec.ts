@@ -1976,11 +1976,12 @@ describe('photos slice', () => {
       expect(mockPhotoDeviceManager.ensureDeviceFolder).toHaveBeenCalled();
     });
 
-    test('when a cycle that made progress is stopped, then it does not restart by itself', async () => {
+    test('when the backup folders change during a cycle that made progress, then that cycle does not restart by itself', async () => {
       mockPhotosLocalDB.getPendingAssets.mockResolvedValue([{ assetId: 'a1', status: 'pending' }] as never);
       mockScanner.getAssetsByIds.mockResolvedValue([{ id: 'a1', modificationTime: 1 }] as never);
       mockUploadQueue.start.mockImplementationOnce(async (jobs, deviceId, bucket, callbacks) => {
         await callbacks.onAssetDone?.('a1', { photoUuid: 'u1' } as never, 1);
+        store.dispatch(photosSlice.actions.setState({ selectedAlbumIds: ['screenshots'] }));
         PhotoUploadQueue.abortAll();
       });
       const store = makeStore();
@@ -1998,6 +1999,32 @@ describe('photos slice', () => {
       await flushAsyncWork();
 
       expect(mockPhotoDeviceManager.ensureDeviceFolder).not.toHaveBeenCalled();
+    });
+
+    test('when the connection drops and returns before the cycle stops, then the backup cycle is restarted', async () => {
+      mockPhotosLocalDB.getPendingAssets.mockResolvedValue([{ assetId: 'a1', status: 'pending' }] as never);
+      mockScanner.getAssetsByIds.mockResolvedValue([{ id: 'a1', modificationTime: 1 }] as never);
+      mockUploadQueue.start.mockImplementationOnce(async (jobs, deviceId, bucket, callbacks) => {
+        await callbacks.onAssetDone?.('a1', { photoUuid: 'u1' } as never, 1);
+        store.dispatch(photosSlice.actions.setSyncStatus('paused-no-connection'));
+        PhotoUploadQueue.abortAll();
+        await store.dispatch(runUploadThunk());
+      });
+      const store = makeStore();
+      store.dispatch(
+        photosSlice.actions.setState({
+          enabled: true,
+          permissionStatus: 'granted',
+          deviceId: 'device-1',
+          photosBucket: 'photos-bucket-1',
+          networkCondition: 'wifi-and-data',
+        }),
+      );
+
+      await store.dispatch(runUploadThunk());
+      await flushAsyncWork();
+
+      expect(mockPhotoDeviceManager.ensureDeviceFolder).toHaveBeenCalled();
     });
 
     test('when an upload cycle finishes assets, then the sync manifest is uploaded for that device', async () => {

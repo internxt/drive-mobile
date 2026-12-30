@@ -223,7 +223,8 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
   'photos/runUpload',
   async (args, { getState, dispatch }) => {
     const bypassEnabled = args?.bypassEnabled ?? false;
-    const { enabled, permissionStatus, deviceId, photosBucket, isPaused, networkCondition } = getState().photos;
+    const { enabled, permissionStatus, deviceId, photosBucket, isPaused, networkCondition, selectedAlbumIds } =
+      getState().photos;
     if (
       (!enabled && !bypassEnabled) ||
       !isPermissionActive(permissionStatus) ||
@@ -416,6 +417,7 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
         disabledReason: finalDisabledReason,
         syncStatus: finalSyncStatus,
         sessionUploadedAssets: finalSessionUploadedAssets,
+        selectedAlbumIds: finalSelectedAlbumIds,
       } = getState().photos;
 
       if (finalSyncStatus === 'paused-no-wifi' || finalSyncStatus === 'paused-no-connection') {
@@ -431,7 +433,8 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
           .uploadManifest(deviceId, photosBucket)
           .catch((err) => logger.error('[Upload] Failed to upload sync manifest', err));
       }
-      const canRestartCycle = !uploadCycleAbortSignal.aborted && !finalIsPaused && finalDisabledReason === null;
+      const hasSelectionChanged = finalSelectedAlbumIds !== selectedAlbumIds;
+      const canRestartCycle = !hasSelectionChanged && !finalIsPaused && finalDisabledReason === null;
       if (canRestartCycle && hasUploadSomeAssets && (await hasRemainingAssets())) {
         logger.info('[Upload] Work remains after this cycle — restarting');
         dispatch(runBackupCycleThunk());
