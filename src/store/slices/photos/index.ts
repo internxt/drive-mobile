@@ -453,6 +453,19 @@ export const runFullCloudHistorySyncThunk = createAsyncThunk<void, { force?: boo
   },
 );
 
+/** Runs the discovery and refreshes the failed uploads count, again if the selected albums change meanwhile. */
+const discoverSelectedAlbumsThunk = createAsyncThunk<void, void, { state: RootState }>(
+  'photos/discoverSelectedAlbums',
+  async (_, { getState, dispatch }) => {
+    let scannedAlbumIds: string[] | null;
+    do {
+      scannedAlbumIds = getState().photos.selectedAlbumIds;
+      await dispatch(runDiscoveryThunk());
+      dispatch(photosSlice.actions.setAssetUploadErroredCount(await photosLocalDB.getAssetUploadErroredCount()));
+    } while (getState().photos.selectedAlbumIds !== scannedAlbumIds);
+  },
+);
+
 export const forceRefreshThunk = createAsyncThunk<void, void, { state: RootState }>(
   'photos/forceRefresh',
   async (_, { getState, dispatch }) => {
@@ -475,7 +488,7 @@ export const forceRefreshThunk = createAsyncThunk<void, void, { state: RootState
     await photosLocalDB.resetErrorsToPending();
     await photosLocalDB.resetPairedVideoAttempts();
     dispatch(photosSlice.actions.setAssetUploadErroredCount(await photosLocalDB.getAssetUploadErroredCount()));
-    await dispatch(runDiscoveryThunk()).unwrap();
+    await dispatch(discoverSelectedAlbumsThunk()).unwrap();
     const pending = getState().photos.pendingBackupAssets;
     const hasIncompleteWork = await hasIncompleteBackupWork();
     if (pending > 0 || hasIncompleteWork) {
@@ -524,12 +537,7 @@ export const runBackupCycleThunk = createAsyncThunk<void, void, { state: RootSta
       return;
     }
 
-    let scannedAlbumIds: string[] | null;
-    do {
-      scannedAlbumIds = getState().photos.selectedAlbumIds;
-      await dispatch(runDiscoveryThunk());
-    } while (getState().photos.selectedAlbumIds !== scannedAlbumIds);
-    dispatch(photosSlice.actions.setAssetUploadErroredCount(await photosLocalDB.getAssetUploadErroredCount()));
+    await dispatch(discoverSelectedAlbumsThunk());
 
     const { isPaused, pendingBackupAssets } = getState().photos;
 
