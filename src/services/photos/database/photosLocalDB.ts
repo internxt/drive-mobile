@@ -744,6 +744,24 @@ class PhotosLocalDB {
   }
 
   /**
+   * Removes from the pending list the assets that were never uploaded and are not in `assetIdsToKeep`.
+   *
+   * @returns How many assets were removed.
+   */
+  async removePendingAssetsExcept(assetIdsToKeep: Set<string>): Promise<number> {
+    this.ensureOpen();
+    const pendingAssets = await sqliteService.getAllAsync<{ asset_id: string }>(
+      DB_NAME,
+      assetSyncTable.statements.getNeverUploadedPendingAssetIds,
+    );
+    const assetIdsToRemove = pendingAssets.map((asset) => asset.asset_id).filter((id) => !assetIdsToKeep.has(id));
+    if (assetIdsToRemove.length > 0) {
+      await this.deleteAssetSyncBulk(assetIdsToRemove);
+    }
+    return assetIdsToRemove.length;
+  }
+
+  /**
    * Ids of `asset_sync` rows tracked locally whose asset is no longer on the device
    * (`localAssetIds`). Read-only — callers decide what to do with the diff (see
    * `PhotoCloudBrowser.deleteAssetSyncPreservingCloudVisibility`, which preserves cloud

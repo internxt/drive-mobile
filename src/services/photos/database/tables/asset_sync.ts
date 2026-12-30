@@ -211,6 +211,10 @@ const statements = {
        )
     ORDER BY creation_time DESC NULLS LAST;
   `,
+  getNeverUploadedPendingAssetIds: `
+    SELECT asset_id FROM ${TABLE_NAME}
+    WHERE status IN ('pending', 'error') AND remote_file_id IS NULL;
+  `,
   markDeleted: `
     INSERT INTO ${TABLE_NAME} (asset_id, status, deleted_at)
     VALUES (?, 'deleted', (unixepoch() * 1000))
