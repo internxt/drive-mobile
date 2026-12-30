@@ -1,5 +1,6 @@
 import { configureStore } from '@reduxjs/toolkit';
 import { render } from '@testing-library/react-native';
+import { Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Provider } from 'react-redux';
 
@@ -58,12 +59,18 @@ const renderBackupFolders = (selectedAlbumIds: string[] | null) => {
 };
 
 describe('Choosing the folders to back up', () => {
+  let platformMock: jest.ReplaceProperty<typeof Platform.OS> | undefined;
+
   beforeEach(() => {
     jest.clearAllMocks();
     mockPermissionService.getStatus.mockResolvedValue('granted');
     jest
       .spyOn(photoBackupAlbums, 'getAlbums')
       .mockResolvedValue([{ id: 'screenshots', title: 'Screenshots', assetCount: 2 }]);
+  });
+
+  afterEach(() => {
+    platformMock?.restore();
   });
 
   test('when a selected folder no longer exists, then it leaves the selection', async () => {
@@ -79,6 +86,17 @@ describe('Choosing the folders to back up', () => {
     const { screen } = renderBackupFolders(['removed-folder']);
 
     expect(await screen.findByText(screenTexts.noneSelected)).toBeTruthy();
+  });
+
+  test('when access is limited on Android, then the selected folders that are not listed stay selected', async () => {
+    platformMock = jest.replaceProperty(Platform, 'OS', 'android');
+    mockPermissionService.getStatus.mockResolvedValue('limited');
+    const { screen, leaveScreen } = renderBackupFolders(['screenshots', 'camera']);
+    await screen.findByText('Screenshots');
+
+    leaveScreen();
+
+    expect(setSelectedAlbumsThunk).toHaveBeenCalledWith(['screenshots', 'camera']);
   });
 
   test('when every folder is included, then leaving the screen keeps including all of them', async () => {

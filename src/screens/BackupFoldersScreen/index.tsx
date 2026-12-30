@@ -100,11 +100,13 @@ const BackupFoldersScreen = ({ navigation }: SettingsScreenProps<'BackupFolders'
           return;
         }
         const deviceAlbums = await photoBackupAlbums.getAlbums();
-        const deviceAlbumIds = new Set(deviceAlbums.map((album) => album.id));
         setAlbums(deviceAlbums);
-        setSelectedAlbumIds(
-          (currentAlbumIds) => currentAlbumIds?.filter((albumId) => deviceAlbumIds.has(albumId)) ?? null,
-        );
+        if (currentPermissionStatus === 'granted') {
+          const deviceAlbumIds = new Set(deviceAlbums.map((album) => album.id));
+          setSelectedAlbumIds(
+            (currentAlbumIds) => currentAlbumIds?.filter((albumId) => deviceAlbumIds.has(albumId)) ?? null,
+          );
+        }
       } catch (error) {
         logger.error('[BackupFolders] Could not list the device albums', { error });
         setHasLoadFailed(true);
