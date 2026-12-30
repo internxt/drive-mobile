@@ -423,7 +423,8 @@ class PhotosLocalDB {
     this.isClosed = false;
   }
 
-  private ensureOpen(): void {
+  /** Throws `PhotosDatabaseClosedError` after `close()`, which signing out calls. */
+  ensureOpen(): void {
     if (this.isClosed) {
       throw new PhotosDatabaseClosedError();
     }

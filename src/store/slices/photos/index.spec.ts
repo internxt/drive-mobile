@@ -9,6 +9,7 @@ import { retryIncompleteBursts } from 'src/services/photos/burst/BurstUploadHand
 import { retryIncompleteLivePhotos } from 'src/services/photos/livePhoto/LivePhotoUploadHandler';
 import { PhotoAssetFetchService } from 'src/services/photos/PhotoAssetFetchService';
 import { photosLocalDB } from 'src/services/photos/database/photosLocalDB';
+import { PhotosDatabaseClosedError } from 'src/services/photos/errors';
 import { PhotoAssetScanner } from 'src/services/photos/PhotoAssetScanner';
 import { photoCloudBrowser } from 'src/services/photos/PhotoCloudBrowser';
 import { PhotoDeduplicator } from 'src/services/photos/PhotoDeduplicator';
@@ -160,6 +161,7 @@ jest.mock('src/services/photos/database/photosLocalDB', () => ({
     getAssetUploadErroredCount: jest.fn().mockResolvedValue(0),
     hasAnyAssetSyncEntry: jest.fn().mockResolvedValue(true),
     close: jest.fn(),
+    ensureOpen: jest.fn(),
     reset: jest.fn().mockResolvedValue(undefined),
     resetCloudAssets: jest.fn().mockResolvedValue(undefined),
     seedDayFoldersFromCloudAssets: jest.fn().mockResolvedValue(0),
@@ -530,6 +532,24 @@ describe('photos slice', () => {
     await store.dispatch(initDeviceIdThunk());
 
     expect(getPersistedState()).toMatchObject({ deviceId: 'new-device-id', photosBucket: 'mock-photos-bucket' });
+  });
+
+  test('when the user signs out while the device is being registered, then its identifier and photos bucket are not saved', async () => {
+    mockPhotoDeviceManager.ensureDeviceFolder.mockResolvedValueOnce({
+      deviceId: 'new-device-id',
+      plainName: 'New Device',
+      bucket: 'mock-photos-bucket',
+    });
+    mockPhotosLocalDB.ensureOpen.mockImplementationOnce(() => {
+      throw new PhotosDatabaseClosedError();
+    });
+
+    const store = makeStore();
+    await store.dispatch(initDeviceIdThunk());
+
+    expect(store.getState().photos.deviceId).toBeNull();
+    expect(store.getState().photos.photosBucket).toBeNull();
+    expect(mockAsyncStorage.saveItem).not.toHaveBeenCalled();
   });
 
   test('when the device was already registered for backup, then the existing identifier is reused', async () => {

@@ -251,6 +251,7 @@ export const initDeviceIdThunk = createAsyncThunk<string, void, { state: RootSta
         shouldRetry: (error) => !isPaymentRequiredError(error),
         context: '[Photos] Resolving the device folder',
       });
+      photosLocalDB.ensureOpen();
       dispatch(photosSlice.actions.setDeviceId(deviceId));
       dispatch(photosSlice.actions.setPhotosBucket(bucket));
       await persistPhotosSettings(getState().photos);
