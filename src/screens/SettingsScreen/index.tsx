@@ -56,6 +56,7 @@ function SettingsScreen({ navigation }: SettingsScreenProps<'SettingsHome'>): JS
   const photosEnabled = useAppSelector((state) => state.photos.enabled);
   const hasPhotosAccess = useAppSelector(hasPhotosFeatureAccess);
   const networkCondition = useAppSelector((state) => state.photos.networkCondition);
+  const selectedAlbumIds = useAppSelector((state) => state.photos.selectedAlbumIds);
   const usagePercent = useAppSelector(storageSelectors.usagePercent);
   const profileAvatar = useProfileAvatar();
   const userFullName = useAppSelector(authSelectors.userFullName);
@@ -79,6 +80,20 @@ function SettingsScreen({ navigation }: SettingsScreenProps<'SettingsHome'>): JS
 
   const handlePhotosMobileDataToggle = () => {
     dispatch(setNetworkConditionThunk(networkCondition === 'wifi-and-data' ? 'wifi-only' : 'wifi-and-data'));
+  };
+
+  const getBackupFoldersSummary = () => {
+    const backupFoldersTexts = strings.screens.BackupFoldersScreen;
+    if (!selectedAlbumIds) {
+      return backupFoldersTexts.allShort;
+    }
+    return selectedAlbumIds.length === 1
+      ? backupFoldersTexts.oneSelected
+      : strings.formatString(backupFoldersTexts.selectedCount, selectedAlbumIds.length);
+  };
+
+  const onBackupFoldersPressed = () => {
+    navigation.navigate('BackupFolders');
   };
 
   const onAccountPressed = () => {
@@ -399,6 +414,19 @@ function SettingsScreen({ navigation }: SettingsScreenProps<'SettingsHome'>): JS
                       </View>
                     ),
                     onPress: undefined,
+                  },
+                  {
+                    key: 'photos-backup-folders',
+                    template: (
+                      <View className="flex-row items-center px-4 py-3" style={!hasPhotosAccess && { opacity: 0.4 }}>
+                        <AppText className="flex-1 mr-3 text-lg">{strings.screens.BackupFoldersScreen.title}</AppText>
+                        <AppText className="mr-2.5" style={{ color: getColor('text-gray-40') }}>
+                          {getBackupFoldersSummary()}
+                        </AppText>
+                        <CaretRightIcon color={getColor('text-gray-40')} size={20} />
+                      </View>
+                    ),
+                    onPress: hasPhotosAccess ? onBackupFoldersPressed : undefined,
                   },
                 ]}
               />

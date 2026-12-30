@@ -2,6 +2,7 @@ import appService from '@internxt-mobile/services/AppService';
 import { SettingsStackParamList } from '@internxt-mobile/types/navigation';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import AccountScreen from 'src/screens/AccountScreen';
+import BackupFoldersScreen from 'src/screens/BackupFoldersScreen';
 import SecurityScreen from 'src/screens/SecurityScreen';
 import SettingsScreen from 'src/screens/SettingsScreen';
 import StorageScreen from 'src/screens/StorageScreen';
@@ -19,6 +20,7 @@ export const SettingsNavigator = () => {
       <SettingsStack.Screen name="Account" component={AccountScreen} />
       <SettingsStack.Screen name="Security" component={SecurityScreen} />
       <SettingsStack.Screen name="Storage" component={StorageScreen} />
+      <SettingsStack.Screen name="BackupFolders" component={BackupFoldersScreen} />
     </SettingsStack.Navigator>
   );
 };

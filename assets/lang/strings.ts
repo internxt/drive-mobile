@@ -614,6 +614,22 @@ const translations = {
           mobileDataDescription: 'Use wifi and mobile data to backup your gallery',
         },
       },
+      BackupFoldersScreen: {
+        title: 'Backup folders',
+        all: 'All folders',
+        allShort: 'All',
+        foldersTitle: 'Folders',
+        oneSelected: '1 selected',
+        selectedCount: '{0} selected',
+        selectAll: 'Select all',
+        deselectAll: 'Deselect all',
+        remainingPhotos: 'Other photos',
+        noneSelected: 'No folder is selected. No photos will be uploaded.',
+        loadError: 'We could not load the folders on this device.',
+        fullAccessNeeded: 'To choose folders, give Internxt access to all your photos in the system settings.',
+        limitedAccess:
+          'With limited access, the backup includes all the photos you have allowed. To choose folders, give Internxt access to all your photos in the system settings.',
+      },
       AccountScreen: {
         title: 'Account',
         accountDetails: {
@@ -1819,6 +1835,22 @@ const translations = {
           mobileDataTitle: 'Usar datos móviles para subir',
           mobileDataDescription: 'Usa wifi y datos móviles para hacer el backup de tu galería',
         },
+      },
+      BackupFoldersScreen: {
+        title: 'Carpetas del backup',
+        all: 'Todas las carpetas',
+        allShort: 'Todas',
+        foldersTitle: 'Carpetas',
+        oneSelected: '1 seleccionada',
+        selectedCount: '{0} seleccionadas',
+        selectAll: 'Seleccionar todo',
+        deselectAll: 'Deseleccionar todo',
+        remainingPhotos: 'Resto de fotos',
+        noneSelected: 'No hay ninguna carpeta seleccionada. No se subirá ninguna foto.',
+        loadError: 'No hemos podido cargar las carpetas de este dispositivo.',
+        fullAccessNeeded: 'Para elegir carpetas, da acceso a Internxt a todas tus fotos en los ajustes del sistema.',
+        limitedAccess:
+          'Con acceso limitado, el backup incluye todas las fotos que has permitido. Para elegir carpetas, da acceso a Internxt a todas tus fotos en los ajustes del sistema.',
       },
       AccountScreen: {
         title: 'Cuenta',
