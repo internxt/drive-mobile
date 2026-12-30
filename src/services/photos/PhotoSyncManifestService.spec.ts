@@ -14,6 +14,14 @@ jest.mock('@dr.pogodin/react-native-fs', () => ({
   readFile: jest.fn(),
 }));
 
+jest.mock('src/services/common/retryWithBackoff', () => {
+  const { retryWithBackoff } = jest.requireActual('src/services/common/retryWithBackoff');
+  return {
+    retryWithBackoff: (operation: () => Promise<unknown>, options: { delaysMs: number[] }) =>
+      retryWithBackoff(operation, { ...options, delaysMs: options.delaysMs.map(() => 0) }),
+  };
+});
+
 jest.mock('src/network/upload', () => ({
   uploadFile: jest.fn(),
 }));
@@ -281,12 +289,25 @@ describe('photo sync manifest service', () => {
       expect(mockRestoreEntries).toHaveBeenCalledWith([{ assetId: 'asset-still-here', status: 'synced' }]);
     });
 
-    test('when restoring the manifest fails, then the error is swallowed and null is returned', async () => {
-      mockGetFolderContentByUuid.mockRejectedValue(new Error('network error'));
+    test('when the manifest cannot be read after three attempts, then the failure is reported', async () => {
+      const readError = new Error('network error');
+      mockGetFolderContentByUuid.mockRejectedValue(readError);
 
-      const result = await photoSyncManifestService.restoreManifest(DEVICE_ID);
+      await expect(photoSyncManifestService.restoreManifest(DEVICE_ID)).rejects.toThrow(readError);
 
-      expect(result).toBeNull();
+      expect(mockGetFolderContentByUuid).toHaveBeenCalledTimes(3);
+      expect(mockRestoreEntries).not.toHaveBeenCalled();
+    });
+
+    test('when the first attempt to read the manifest fails, then it is restored on the next one', async () => {
+      const syncedEntry = { assetId: 'asset-1', status: 'synced' };
+      mockGetFolderContentByUuid.mockRejectedValueOnce(new Error('network error')).mockResolvedValue({
+        files: [{ plainName: 'manifest', type: 'json', fileId: 'file-1', bucket: PHOTOS_BUCKET, size: 10 }],
+      });
+      mockReadFile.mockResolvedValue(JSON.stringify({ schemaVersion: 1, deviceId: DEVICE_ID, entries: [syncedEntry] }));
+      mockGetAssetsByIds.mockResolvedValue([{ id: 'asset-1' }]);
+
+      await expect(photoSyncManifestService.restoreManifest(DEVICE_ID)).resolves.toEqual({ restoredCount: 1 });
     });
 
     test('when restoreManifest is called twice concurrently, then the second call reuses the first call result instead of running again', async () => {
