@@ -130,7 +130,7 @@ describe('Folders included in the backup', () => {
     ]);
   });
 
-  test('when folders are listed on Android, then all of them are shown sorted by name', async () => {
+  test('when every photo is in a folder on Android, then the folders are sorted by name and the rest of the photos go last', async () => {
     Platform.OS = 'android';
 
     expect(await photoBackupAlbums.getAlbums()).toEqual([
@@ -139,6 +139,7 @@ describe('Folders included in the backup', () => {
       { id: 'screenshots', title: 'Screenshots', assetCount: 2 },
       { id: 'selfies', title: 'Selfies', assetCount: 0 },
       { id: 'trips', title: 'Trips', assetCount: 1 },
+      { id: REMAINING_ASSETS_ALBUM_ID, title: null, assetCount: 0 },
     ]);
   });
 });

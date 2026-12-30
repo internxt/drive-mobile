@@ -65,11 +65,12 @@ const listAndroidBackupAlbums = async (): Promise<BackupAlbum[]> => {
     backupAlbums.push({ id, title, assetCount: await PhotoAssetScanner.countAssets(id) });
   }
   const assetCountInAlbums = backupAlbums.reduce((total, album) => total + album.assetCount, 0);
-  const remainingAssetCount = (await PhotoAssetScanner.countAssets()) - assetCountInAlbums;
-  if (remainingAssetCount > 0) {
-    backupAlbums.push({ id: REMAINING_ASSETS_ALBUM_ID, title: null, assetCount: remainingAssetCount });
-  }
-  return backupAlbums;
+  const remainingAssets: BackupAlbum = {
+    id: REMAINING_ASSETS_ALBUM_ID,
+    title: null,
+    assetCount: Math.max(0, (await PhotoAssetScanner.countAssets()) - assetCountInAlbums),
+  };
+  return [...backupAlbums, remainingAssets];
 };
 
 const filterAndroidAssets = async (
