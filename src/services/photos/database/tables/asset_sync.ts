@@ -211,7 +211,7 @@ const statements = {
        )
     ORDER BY creation_time DESC NULLS LAST;
   `,
-  getNeverUploadedQueuedAssetIds: `
+  getNeverUploadedPendingAssetIds: `
     SELECT asset_id FROM ${TABLE_NAME}
     WHERE status IN ('pending', 'error') AND remote_file_id IS NULL;
   `,

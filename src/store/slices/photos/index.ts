@@ -338,10 +338,10 @@ export const runDiscoveryThunk = createAsyncThunk<void, void, { state: RootState
       const selectedAlbumIds = canListAlbums(permissionStatus) ? savedAlbumIds : null;
       const assetsToBackUp = await photoBackupAlbums.filterAssetsInSelectedAlbums(scannedAssets, selectedAlbumIds);
       if (selectedAlbumIds !== null) {
-        const removedCount = await photosLocalDB.removeQueuedAssetsExcept(
+        const removedCount = await photosLocalDB.removePendingAssetsExcept(
           new Set(assetsToBackUp.map((asset) => asset.id)),
         );
-        logger.info(`[Discovery] Removed ${removedCount} queued assets outside the selected albums`);
+        logger.info(`[Discovery] Removed ${removedCount} pending assets outside the selected albums`);
       }
       const { newAssets, editedAssets } = await PhotoDeduplicator.getAssetsToSync(assetsToBackUp);
 

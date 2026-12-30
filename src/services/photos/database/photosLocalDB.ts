@@ -744,16 +744,17 @@ class PhotosLocalDB {
   }
 
   /**
-   * Removes from the upload queue the assets that were never uploaded and are not in `assetIdsToKeep`.
+   * Removes from the pending list the assets that were never uploaded and are not in `assetIdsToKeep`.
    *
    * @returns How many assets were removed.
    */
-  async removeQueuedAssetsExcept(assetIdsToKeep: Set<string>): Promise<number> {
-    const queuedAssets = await sqliteService.getAllAsync<{ asset_id: string }>(
+  async removePendingAssetsExcept(assetIdsToKeep: Set<string>): Promise<number> {
+    this.ensureOpen();
+    const pendingAssets = await sqliteService.getAllAsync<{ asset_id: string }>(
       DB_NAME,
-      assetSyncTable.statements.getNeverUploadedQueuedAssetIds,
+      assetSyncTable.statements.getNeverUploadedPendingAssetIds,
     );
-    const assetIdsToRemove = queuedAssets.map((asset) => asset.asset_id).filter((id) => !assetIdsToKeep.has(id));
+    const assetIdsToRemove = pendingAssets.map((asset) => asset.asset_id).filter((id) => !assetIdsToKeep.has(id));
     if (assetIdsToRemove.length > 0) {
       await this.deleteAssetSyncBulk(assetIdsToRemove);
     }
