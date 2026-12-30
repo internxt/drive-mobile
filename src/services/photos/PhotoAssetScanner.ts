@@ -36,6 +36,20 @@ export const PhotoAssetScanner = {
     return resolvedAssets;
   },
 
+  async getAssetIdsInAlbum(albumId: string): Promise<string[]> {
+    const assetIds: string[] = [];
+    for await (const asset of streamAssets({ mediaType: MEDIA_TYPES, album: albumId })) {
+      assetIds.push(asset.id);
+    }
+    return assetIds;
+  },
+
+  /** Counts the photos and videos of an album, or of the whole library when no album is given. */
+  async countAssets(albumId?: string): Promise<number> {
+    const page = await MediaLibrary.getAssetsAsync({ first: 1, mediaType: MEDIA_TYPES, album: albumId });
+    return page.totalCount;
+  },
+
   async scanAll(): Promise<MediaLibrary.Asset[]> {
     const results: MediaLibrary.Asset[] = [];
 
