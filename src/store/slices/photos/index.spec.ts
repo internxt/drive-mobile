@@ -606,7 +606,7 @@ describe('photos slice', () => {
     filterSpy.mockRestore();
   });
 
-  describe('changing the folders included in the backup', () => {
+  describe('when the backup folders change, then the backup follows the new selection', () => {
     const cameraAsset = { id: 'asset-1', albumId: 'camera' };
     const screenshotAsset = { id: 'asset-2', albumId: 'screenshots' };
     let filterSpy: jest.SpyInstance;
@@ -685,6 +685,40 @@ describe('photos slice', () => {
       await store.dispatch(runBackupCycleThunk());
 
       expect(filterSpy.mock.calls.map(([, albumIds]) => albumIds)).toEqual([['camera'], ['screenshots']]);
+    });
+
+    test('when the folders change while the user refreshes, then the photos are scanned again with the new folders', async () => {
+      const store = makeStoreWithSelection();
+      filterSpy.mockImplementationOnce(async () => {
+        await store.dispatch(setSelectedAlbumsThunk(['screenshots']));
+        return [];
+      });
+
+      await store.dispatch(forceRefreshThunk());
+
+      expect(filterSpy.mock.calls.map(([, albumIds]) => albumIds)).toEqual([['camera'], ['screenshots']]);
+    });
+
+    test('when the folders change right after the scan, then no upload starts before scanning with the new folders', async () => {
+      const store = makeStoreWithSelection();
+      let cleanupCountBeforeUpload = 0;
+      mockPhotosLocalDB.getPendingAssets.mockResolvedValue([{ assetId: 'asset-1' }] as never);
+      mockPhotosLocalDB.removePendingAssetsExcept.mockClear();
+      mockUploadQueue.beginCycle.mockImplementationOnce(() => {
+        cleanupCountBeforeUpload = mockPhotosLocalDB.removePendingAssetsExcept.mock.calls.length;
+        return actualUploadQueue.beginCycle();
+      });
+      mockPhotosLocalDB.getAssetUploadErroredCount.mockImplementationOnce(async () => {
+        await store.dispatch(setSelectedAlbumsThunk(['screenshots']));
+        return 0;
+      });
+
+      await store.dispatch(runBackupCycleThunk());
+      await flushAsyncWork();
+
+      expect(filterSpy).toHaveBeenLastCalledWith(expect.anything(), ['screenshots']);
+      expect(cleanupCountBeforeUpload).toBe(2);
+      mockPhotosLocalDB.getPendingAssets.mockResolvedValue([]);
     });
 
     test('when access to the photos is limited on iOS, then every allowed photo is backed up', async () => {
