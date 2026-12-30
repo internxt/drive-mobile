@@ -1,15 +1,6 @@
 import { EmailSummaryResponse } from '@internxt/sdk/dist/mail/types';
 import { useFocusEffect } from '@react-navigation/native';
-import {
-  CheckIcon,
-  CheckSquareIcon,
-  EnvelopeIcon,
-  ListIcon,
-  MagnifyingGlassIcon,
-  SquareIcon,
-  WarningIcon,
-  XIcon,
-} from 'phosphor-react-native';
+import { CheckIcon, EnvelopeIcon, ListIcon, MagnifyingGlassIcon, WarningIcon, XIcon } from 'phosphor-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -29,6 +20,7 @@ import strings from '../../../../assets/lang/strings';
 import AppScreen from '../../../components/AppScreen';
 import AppText from '../../../components/AppText';
 import { FLOATING_BUTTON_CLEARANCE } from '../../../components/FloatingActionButton/floatingButtonLayout';
+import SelectAllButton from '../../../components/SelectAllButton';
 import useGetColor from '../../../hooks/useColor';
 import { useLanguage } from '../../../hooks/useLanguage';
 import { useAppDispatch } from '../../../store/hooks';
@@ -48,8 +40,6 @@ import { MailboxSelectionBar } from './MailboxSelectionBar';
 const CLOSE_BUTTON_SIZE = 32;
 const SELECTION_BOX_SIZE = 20;
 const CLOSE_ICON_SIZE = 18;
-const SELECT_ALL_ICON_SIZE = 16;
-const SELECT_ALL_BORDER_WIDTH = 1;
 const SELECTION_BOX_BORDER_WIDTH = 1.5;
 const CHECK_ICON_SIZE = 14;
 const LIST_BOTTOM_PADDING_UNDER_SELECTION_BAR = 96;
@@ -213,32 +203,14 @@ const MailboxListScreen = ({ route, navigation }: MailboxScreenProps): JSX.Eleme
       <AppText medium numberOfLines={1} className="flex-1 text-xl" style={{ color: getColor('text-gray-100') }}>
         {strings.formatString(strings.screens.mail.selectedCount, selectedEmailIds.length)}
       </AppText>
-      <TouchableOpacity
-        accessibilityRole="button"
-        onPress={areAllSelected ? clearSelection : selectAll}
-        className="flex-row items-center rounded-full ml-2 px-3 py-1.5"
-        style={{ borderWidth: SELECT_ALL_BORDER_WIDTH, borderColor: getColor('border-gray-10') }}
-      >
-        {areAllSelected ? (
-          <CheckSquareIcon color={getColor('text-gray-100')} size={SELECT_ALL_ICON_SIZE} />
-        ) : (
-          <SquareIcon color={getColor('text-gray-100')} size={SELECT_ALL_ICON_SIZE} />
-        )}
-        <View className="ml-1.5">
-          <AppText medium className="text-sm" style={{ color: getColor('text-gray-100') }}>
-            {areAllSelected ? strings.screens.mail.deselectAll : strings.screens.mail.selectAll}
-          </AppText>
-          <AppText
-            medium
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            className="text-sm"
-            style={styles.widthReferenceLabel}
-          >
-            {areAllSelected ? strings.screens.mail.selectAll : strings.screens.mail.deselectAll}
-          </AppText>
-        </View>
-      </TouchableOpacity>
+      <View className="ml-2">
+        <SelectAllButton
+          areAllSelected={areAllSelected}
+          selectAllLabel={strings.screens.mail.selectAll}
+          deselectAllLabel={strings.screens.mail.deselectAll}
+          onPress={areAllSelected ? clearSelection : selectAll}
+        />
+      </View>
     </Animated.View>
   );
 
@@ -457,7 +429,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: SELECTION_BOX_RADIUS,
   },
-  widthReferenceLabel: { height: 0, opacity: 0 },
 });
 
 export default MailboxListScreen;

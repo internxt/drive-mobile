@@ -1558,7 +1558,7 @@ const translations = {
         selectedCount: '{0} seleccionadas',
         cancelSelection: 'Cancelar selección',
         selectAll: 'Seleccionar todo',
-        deselectAll: 'Desmarcar todo',
+        deselectAll: 'Deseleccionar todo',
         bulkActionFailed: 'No se han podido actualizar {0} de {1} conversaciones.',
         search: {
           open: 'Buscar en el correo',
