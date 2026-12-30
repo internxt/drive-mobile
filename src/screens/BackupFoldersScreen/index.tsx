@@ -84,6 +84,7 @@ const BackupFoldersScreen = ({ navigation }: SettingsScreenProps<'BackupFolders'
 
   const screenTexts = strings.screens.BackupFoldersScreen;
   const isAccessMissing = permissionStatus !== null && !canListAlbums(permissionStatus);
+  const accessMessage = permissionStatus === 'limited' ? screenTexts.limitedAccess : screenTexts.fullAccessNeeded;
   const isEveryAlbumSelected = selectedAlbumIds === null;
   const selectedAlbumIdSet = new Set(selectedAlbumIds);
   const selectableAlbumIds = albums.map((album) => album.id);
@@ -102,7 +103,7 @@ const BackupFoldersScreen = ({ navigation }: SettingsScreenProps<'BackupFolders'
         const deviceAlbumIds = new Set(deviceAlbums.map((album) => album.id));
         setAlbums(deviceAlbums);
         setSelectedAlbumIds(
-          (currentAlbumIds) => currentAlbumIds && currentAlbumIds.filter((albumId) => deviceAlbumIds.has(albumId)),
+          (currentAlbumIds) => currentAlbumIds?.filter((albumId) => deviceAlbumIds.has(albumId)) ?? null,
         );
       } catch (error) {
         logger.error('[BackupFolders] Could not list the device albums', { error });
@@ -111,7 +112,7 @@ const BackupFoldersScreen = ({ navigation }: SettingsScreenProps<'BackupFolders'
         setIsLoading(false);
       }
     };
-    loadAlbums();
+    void loadAlbums();
   }, []);
 
   useEffect(
@@ -221,7 +222,7 @@ const BackupFoldersScreen = ({ navigation }: SettingsScreenProps<'BackupFolders'
               {renderAlbums()}
             </>
           ) : (
-            renderMessage(permissionStatus === 'limited' ? screenTexts.limitedAccess : screenTexts.fullAccessNeeded)
+            renderMessage(accessMessage)
           )}
         </View>
       </ScrollView>
