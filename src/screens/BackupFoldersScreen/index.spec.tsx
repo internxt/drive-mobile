@@ -1,11 +1,11 @@
 import { configureStore } from '@reduxjs/toolkit';
-import { render } from '@testing-library/react-native';
+import { fireEvent, render } from '@testing-library/react-native';
 import { Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Provider } from 'react-redux';
 
 import strings from '../../../assets/lang/strings';
-import { photoBackupAlbums } from '../../services/photos/PhotoBackupAlbums';
+import { photoBackupAlbums, REMAINING_ASSETS_ALBUM_ID } from '../../services/photos/PhotoBackupAlbums';
 import { photoPermissionService } from '../../services/photos/photoPermissionService';
 import { setSelectedAlbumsThunk } from '../../store/slices/photos';
 import { SettingsScreenProps } from '../../types/navigation';
@@ -64,9 +64,10 @@ describe('Choosing the folders to back up', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockPermissionService.getStatus.mockResolvedValue('granted');
-    jest
-      .spyOn(photoBackupAlbums, 'getAlbums')
-      .mockResolvedValue([{ id: 'screenshots', title: 'Screenshots', assetCount: 2 }]);
+    jest.spyOn(photoBackupAlbums, 'getAlbums').mockResolvedValue([
+      { id: 'screenshots', title: 'Screenshots', assetCount: 2 },
+      { id: REMAINING_ASSETS_ALBUM_ID, title: null, assetCount: 0 },
+    ]);
   });
 
   afterEach(() => {
@@ -97,6 +98,26 @@ describe('Choosing the folders to back up', () => {
     leaveScreen();
 
     expect(setSelectedAlbumsThunk).toHaveBeenCalledWith(['screenshots', 'camera']);
+  });
+
+  test('when a folder is turned off, then only the other folders stay selected', async () => {
+    const { screen, leaveScreen } = renderBackupFolders(['screenshots', REMAINING_ASSETS_ALBUM_ID]);
+
+    fireEvent(await screen.findByRole('switch', { name: 'Screenshots' }), 'valueChange', false);
+    leaveScreen();
+
+    expect(setSelectedAlbumsThunk).toHaveBeenCalledWith([REMAINING_ASSETS_ALBUM_ID]);
+  });
+
+  test('when every folder is deselected, then no folder is backed up instead of all of them', async () => {
+    const { screen, leaveScreen } = renderBackupFolders(null);
+    await screen.findByText('Screenshots');
+
+    fireEvent(screen.getByRole('switch', { name: screenTexts.all }), 'valueChange', false);
+    fireEvent.press(screen.getByText(screenTexts.deselectAll));
+    leaveScreen();
+
+    expect(setSelectedAlbumsThunk).toHaveBeenCalledWith([]);
   });
 
   test('when every folder is included, then leaving the screen keeps including all of them', async () => {
