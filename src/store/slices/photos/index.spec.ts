@@ -2035,6 +2035,34 @@ describe('photos slice', () => {
       expect(mockPhotoDeviceManager.ensureDeviceFolder).not.toHaveBeenCalled();
     });
 
+    test('when the backup folders change while a finished cycle checks for remaining photos, then that cycle does not restart by itself', async () => {
+      const pendingAssets = [{ assetId: 'a1', status: 'pending' }] as never;
+      mockPhotosLocalDB.getPendingAssets.mockResolvedValueOnce(pendingAssets).mockImplementationOnce(async () => {
+        store.dispatch(photosSlice.actions.setState({ selectedAlbumIds: ['screenshots'] }));
+        return pendingAssets;
+      });
+      mockScanner.getAssetsByIds.mockResolvedValue([{ id: 'a1', modificationTime: 1 }] as never);
+      mockUploadQueue.start.mockImplementationOnce(async (jobs, deviceId, bucket, callbacks) => {
+        await callbacks.onAssetDone?.('a1', { photoUuid: 'u1' } as never, 1);
+      });
+      const store = makeStore();
+      store.dispatch(
+        photosSlice.actions.setState({
+          enabled: true,
+          permissionStatus: 'granted',
+          deviceId: 'device-1',
+          photosBucket: 'photos-bucket-1',
+          networkCondition: 'wifi-and-data',
+        }),
+      );
+
+      await store.dispatch(runUploadThunk());
+      await flushAsyncWork();
+
+      expect(store.getState().photos.selectedAlbumIds).toEqual(['screenshots']);
+      expect(mockPhotoDeviceManager.ensureDeviceFolder).not.toHaveBeenCalled();
+    });
+
     test('when the connection drops and returns before the cycle stops, then the backup cycle is restarted', async () => {
       mockPhotosLocalDB.getPendingAssets.mockResolvedValue([{ assetId: 'a1', status: 'pending' }] as never);
       mockScanner.getAssetsByIds.mockResolvedValue([{ id: 'a1', modificationTime: 1 }] as never);
