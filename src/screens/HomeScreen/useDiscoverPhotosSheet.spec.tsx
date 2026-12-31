@@ -47,6 +47,7 @@ const makeWrapper = (photosState?: Partial<PhotosState>) => {
         disabledReason: null,
         sessionCompletedAssetIds: [],
         assetUploadErroredCount: 0,
+        selectedAlbumIds: null,
         ...photosState,
       },
     },

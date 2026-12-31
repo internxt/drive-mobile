@@ -6,7 +6,9 @@ import errorService from 'src/services/ErrorService';
 import { networkMonitorService, NetworkStateType } from 'src/services/NetworkMonitorService';
 import { HTTP_PAYMENT_REQUIRED } from 'src/services/common/httpStatusCodes';
 import { retryWithBackoff } from 'src/services/common/retryWithBackoff';
+import { areSetsEqual } from 'src/helpers/sets';
 import { PhotoAssetScanner } from 'src/services/photos/PhotoAssetScanner';
+import { canListAlbums, photoBackupAlbums } from 'src/services/photos/PhotoBackupAlbums';
 import { photoCloudBrowser } from 'src/services/photos/PhotoCloudBrowser';
 import { PhotoDeduplicator } from 'src/services/photos/PhotoDeduplicator';
 import { PhotoDeviceManager } from 'src/services/photos/PhotoDeviceId';
@@ -64,6 +66,8 @@ export interface PhotosState {
   isFetchingCloudHistory: boolean;
   disabledReason: PhotosDisabledReason;
   assetUploadErroredCount: number;
+  /** Albums included in the automatic backup; `null` means all of them. */
+  selectedAlbumIds: string[] | null;
 }
 
 const initialState: PhotosState = {
@@ -87,6 +91,7 @@ const initialState: PhotosState = {
   isFetchingCloudHistory: false,
   disabledReason: null,
   assetUploadErroredCount: 0,
+  selectedAlbumIds: null,
 };
 
 const persistPhotosSettings = async (state: PhotosState): Promise<void> => {
@@ -99,6 +104,7 @@ const persistPhotosSettings = async (state: PhotosState): Promise<void> => {
     photosBucket,
     totalAssetsUploaded,
     pendingBackupAssets,
+    selectedAlbumIds,
   } = state;
   await asyncStorageService.saveItem(
     AsyncStorageKey.PhotosSettings,
@@ -111,6 +117,7 @@ const persistPhotosSettings = async (state: PhotosState): Promise<void> => {
       photosBucket,
       totalAssetsUploaded,
       pendingBackupAssets,
+      selectedAlbumIds,
     }),
   );
 };
@@ -154,6 +161,7 @@ export const hydratePhotosStateThunk = createAsyncThunk<void, void, { state: Roo
           photosBucket,
           totalAssetsUploaded,
           pendingBackupAssets,
+          selectedAlbumIds,
         } = parsed;
         const stable = {
           enabled,
@@ -164,6 +172,7 @@ export const hydratePhotosStateThunk = createAsyncThunk<void, void, { state: Roo
           photosBucket,
           totalAssetsUploaded,
           pendingBackupAssets,
+          selectedAlbumIds,
         };
         const defined = Object.fromEntries(
           Object.entries(stable).filter(([, v]) => v !== undefined),
@@ -325,7 +334,16 @@ export const runDiscoveryThunk = createAsyncThunk<void, void, { state: RootState
     try {
       await photosLocalDB.init();
       const scannedAssets = await PhotoAssetScanner.scanAll();
-      const { newAssets, editedAssets } = await PhotoDeduplicator.getAssetsToSync(scannedAssets);
+      const { selectedAlbumIds: savedAlbumIds, permissionStatus } = getState().photos;
+      const selectedAlbumIds = canListAlbums(permissionStatus) ? savedAlbumIds : null;
+      const assetsToBackUp = await photoBackupAlbums.filterAssetsInSelectedAlbums(scannedAssets, selectedAlbumIds);
+      if (selectedAlbumIds !== null) {
+        const removedCount = await photosLocalDB.removePendingAssetsExcept(
+          new Set(assetsToBackUp.map((asset) => asset.id)),
+        );
+        logger.info(`[Discovery] Removed ${removedCount} pending assets outside the selected albums`);
+      }
+      const { newAssets, editedAssets } = await PhotoDeduplicator.getAssetsToSync(assetsToBackUp);
 
       // BURST: detect which pending assets are burst representatives (iOS only, one batched native call).
       const allPendingIds = [...newAssets, ...editedAssets].map((a) => a.id);
@@ -435,6 +453,19 @@ export const runFullCloudHistorySyncThunk = createAsyncThunk<void, { force?: boo
   },
 );
 
+/** Runs the discovery and refreshes the failed uploads count, again if the selected albums change meanwhile. */
+const discoverSelectedAlbumsThunk = createAsyncThunk<void, void, { state: RootState }>(
+  'photos/discoverSelectedAlbums',
+  async (_, { getState, dispatch }) => {
+    let scannedAlbumIds: string[] | null;
+    do {
+      scannedAlbumIds = getState().photos.selectedAlbumIds;
+      await dispatch(runDiscoveryThunk());
+      dispatch(photosSlice.actions.setAssetUploadErroredCount(await photosLocalDB.getAssetUploadErroredCount()));
+    } while (getState().photos.selectedAlbumIds !== scannedAlbumIds);
+  },
+);
+
 export const forceRefreshThunk = createAsyncThunk<void, void, { state: RootState }>(
   'photos/forceRefresh',
   async (_, { getState, dispatch }) => {
@@ -457,7 +488,7 @@ export const forceRefreshThunk = createAsyncThunk<void, void, { state: RootState
     await photosLocalDB.resetErrorsToPending();
     await photosLocalDB.resetPairedVideoAttempts();
     dispatch(photosSlice.actions.setAssetUploadErroredCount(await photosLocalDB.getAssetUploadErroredCount()));
-    await dispatch(runDiscoveryThunk()).unwrap();
+    await dispatch(discoverSelectedAlbumsThunk()).unwrap();
     const pending = getState().photos.pendingBackupAssets;
     const hasIncompleteWork = await hasIncompleteBackupWork();
     if (pending > 0 || hasIncompleteWork) {
@@ -506,8 +537,7 @@ export const runBackupCycleThunk = createAsyncThunk<void, void, { state: RootSta
       return;
     }
 
-    await dispatch(runDiscoveryThunk());
-    dispatch(photosSlice.actions.setAssetUploadErroredCount(await photosLocalDB.getAssetUploadErroredCount()));
+    await dispatch(discoverSelectedAlbumsThunk());
 
     const { isPaused, pendingBackupAssets } = getState().photos;
 
@@ -559,6 +589,29 @@ export const setNetworkConditionThunk = createAsyncThunk<void, PhotoNetworkCondi
         dispatch(photosSlice.actions.setSyncStatus('paused-no-wifi'));
         PhotoUploadQueue.abortAll();
       }
+    }
+  },
+);
+
+export const setSelectedAlbumsThunk = createAsyncThunk<void, string[] | null, { state: RootState }>(
+  'photos/setSelectedAlbums',
+  async (albumIds, { getState, dispatch }) => {
+    const { selectedAlbumIds: previousAlbumIds, enabled } = getState().photos;
+    const isSelectionUnchanged =
+      albumIds === null || previousAlbumIds === null
+        ? albumIds === previousAlbumIds
+        : areSetsEqual(new Set(albumIds), new Set(previousAlbumIds));
+    if (isSelectionUnchanged) {
+      return;
+    }
+    dispatch(photosSlice.actions.setState({ selectedAlbumIds: albumIds }));
+    await persistPhotosSettings(getState().photos);
+    if (enabled) {
+      if (PhotoUploadQueue.isCycleRunning()) {
+        PhotoUploadQueue.abortAll();
+        await PhotoUploadQueue.waitForCycleEnd();
+      }
+      dispatch(runBackupCycleThunk());
     }
   },
 );
