@@ -43,6 +43,7 @@ const makeWrapper = (photosState?: Partial<PhotosState>) => {
         photosBucket: null,
         sessionTotalAssets: 0,
         sessionUploadedAssets: 0,
+        sessionBlockedAssets: 0,
         cloudFetchRevision: 0,
         isFetchingCloudHistory: false,
         disabledReason: null,

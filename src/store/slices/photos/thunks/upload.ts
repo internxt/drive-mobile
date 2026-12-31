@@ -1,5 +1,6 @@
 import { AnyAction, createAsyncThunk, ThunkDispatch } from '@reduxjs/toolkit';
 import * as MediaLibrary from 'expo-media-library/legacy';
+import { throttle } from 'lodash';
 import { Platform } from 'react-native';
 import { AbortError } from 'src/network/errors';
 import { networkMonitorService, NetworkState, NetworkStateType } from 'src/services/NetworkMonitorService';
@@ -37,6 +38,7 @@ type NetworkPauseStatus = 'paused-no-connection' | 'paused-no-wifi' | null;
 
 const PROGRESS_STEP = 0.02;
 const REPRESENTATIVE_ASSET_COUNT = 1;
+const BLOCKED_COUNT_UPDATE_INTERVAL_MS = 500;
 
 export const evaluateNetworkPause = (
   state: NetworkState,
@@ -217,6 +219,27 @@ const createUploadBlockReporter = (dispatch: UploadThunkDispatch) => {
   };
 };
 
+/** Counts the assets put on hold in a cycle, updating the store at most once per interval. */
+const createBlockedAssetCounter = (dispatch: UploadThunkDispatch) => {
+  let unreportedCount = 0;
+  const reportCount = throttle(
+    () => {
+      dispatch(photosSlice.actions.addSessionBlockedAssets(unreportedCount));
+      unreportedCount = 0;
+    },
+    BLOCKED_COUNT_UPDATE_INTERVAL_MS,
+    { leading: false },
+  );
+  return {
+    increment: () => {
+      unreportedCount += 1;
+      reportCount();
+    },
+    flush: reportCount.flush,
+    cancel: reportCount.cancel,
+  };
+};
+
 const finishAssetUpload = async (
   dispatch: UploadThunkDispatch,
   assetId: string,
@@ -300,6 +323,7 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
     }
 
     const uploadCycleAbortSignal = PhotoUploadQueue.beginCycle();
+    const blockedAssetCounter = createBlockedAssetCounter(dispatch);
     const unsubscribeNetworkMonitor = networkMonitorService.subscribe((state) => {
       const pauseStatusSub = evaluateNetworkPause(state, networkCondition);
       if (pauseStatusSub) {
@@ -324,6 +348,10 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
       dispatch(photosSlice.actions.setDisabledReason(null));
 
       const reportUploadBlock = createUploadBlockReporter(dispatch);
+      const reportUploadBlockInCycle = async (blockReason: UploadBlockReason): Promise<void> => {
+        blockedAssetCounter.increment();
+        await reportUploadBlock(blockReason);
+      };
       const localDBPendingAssets = await photosLocalDB.getPendingAssets();
 
       // Bursts trusted enough to suppress the representative's progress below (else the bar fills
@@ -397,7 +425,7 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
             signal: uploadCycleAbortSignal,
             uploadMember: uploadSingleFile,
             onBurstEvent: applyBurstEvent,
-            onBurstBlocked: reportUploadBlock,
+            onBurstBlocked: reportUploadBlockInCycle,
             getShouldDownloadFromICloud: () => getState().photos.isICloudDownloadEnabled,
           });
           for (let i = 0; i < completedBursts; i++) {
@@ -443,7 +471,7 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
             assetId,
             error,
             getState().photos.isICloudDownloadEnabled,
-            reportUploadBlock,
+            reportUploadBlockInCycle,
           );
           if (errorOutcome === 'quota') {
             PhotoUploadQueue.abortAll();
@@ -465,7 +493,7 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
             signal: uploadCycleAbortSignal,
             uploadPairedVideo: uploadCurrentPairedVideo,
             isQuotaExceededError,
-            onLivePhotoBlocked: reportUploadBlock,
+            onLivePhotoBlocked: reportUploadBlockInCycle,
             getShouldDownloadFromICloud: () => getState().photos.isICloudDownloadEnabled,
             onPairedVideoUploaded: async ({ creationTime, previousPairedVideoUuid }) => {
               photoCloudBrowser.rerunMonthBackfillIfInFlight(deviceId, creationTime, 'after Live Photo video upload');
@@ -483,6 +511,7 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
         }
       }
 
+      blockedAssetCounter.flush();
       const {
         isPaused: finalIsPaused,
         disabledReason: finalDisabledReason,
@@ -511,6 +540,7 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
         dispatch(runBackupCycleThunk());
       }
     } finally {
+      blockedAssetCounter.cancel();
       unsubscribeNetworkMonitor();
       PhotoUploadQueue.endCycle();
     }

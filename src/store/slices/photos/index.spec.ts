@@ -295,6 +295,7 @@ describe('photos slice', () => {
       photosBucket: null,
       sessionTotalAssets: 0,
       sessionUploadedAssets: 0,
+      sessionBlockedAssets: 0,
       cloudFetchRevision: 0,
       isFetchingCloudHistory: false,
       disabledReason: null,
@@ -1471,6 +1472,124 @@ describe('photos slice', () => {
         deviceStorageBlockedAssetCount: 1,
         freeSpaceWhenStorageFull: FREE_SPACE_WHEN_FULL,
       });
+    });
+
+    test('when several assets are put on hold during a backup, then they are counted in a single update', async () => {
+      const store = makeBackupStore();
+      arrangePendingAsset();
+      const blockedCounts = new Set<number>();
+      const unsubscribe = store.subscribe(() => blockedCounts.add(store.getState().photos.sessionBlockedAssets));
+      mockUploadQueue.start.mockImplementationOnce(async (_jobs, _deviceId, _bucket, callbacks) => {
+        await callbacks.onAssetError?.('a1', new DeviceStorageFullError('a1'));
+        await callbacks.onAssetError?.('a2', new DeviceStorageFullError('a2'));
+        await callbacks.onAssetError?.('a3', new Error('network error'));
+      });
+
+      await store.dispatch(runUploadThunk());
+      unsubscribe();
+
+      expect([...blockedCounts]).toEqual([0, 2]);
+    });
+
+    test('when a new backup starts, then the assets put on hold in the previous one are no longer counted', async () => {
+      const store = makeBackupStore({ sessionBlockedAssets: 4 });
+      arrangePendingAsset();
+
+      await store.dispatch(runUploadThunk());
+
+      expect(store.getState().photos.sessionBlockedAssets).toBe(0);
+    });
+
+    test('when a burst and a Live Photo are put on hold during a backup, then both are counted', async () => {
+      const store = makeBackupStore();
+      mockPhotosLocalDB.getIncompleteLivePhotos.mockResolvedValueOnce([
+        { assetId: 'live-1', pairedVideoRemoteFileId: null, fileName: null, creationTime: 1, modificationTime: 1 },
+      ]);
+      mockRetryIncompleteBursts.mockImplementationOnce(async ({ onBurstBlocked }) => {
+        await onBurstBlocked('icloud_only');
+        return 0;
+      });
+      mockRetryIncompleteLivePhotos.mockImplementationOnce(async ({ onLivePhotoBlocked }) => {
+        await onLivePhotoBlocked('icloud_only');
+        return { completedCount: 0, isQuotaExceeded: false };
+      });
+
+      await store.dispatch(runUploadThunk());
+
+      expect(store.getState().photos.sessionBlockedAssets).toBe(2);
+    });
+
+    test('when the user uploads by hand an asset that is put on hold, then it is not counted in the backup', async () => {
+      const store = makeBackupStore();
+      mockScanner.getAssetsByIds.mockResolvedValueOnce([{ id: 'a1' }] as never);
+      failForLackOfSpace();
+
+      await store.dispatch(uploadAssetsManuallyThunk({ assetIds: ['a1'], signal: new AbortController().signal }));
+
+      expect(mockPhotosLocalDB.markUploadBlocked).toHaveBeenCalledWith('a1', 'device_storage');
+      expect(store.getState().photos.sessionBlockedAssets).toBe(0);
+    });
+
+    test('when an asset is put on hold while the backup is still running, then it is counted before the backup ends', async () => {
+      jest.useFakeTimers();
+      try {
+        const store = makeBackupStore();
+        arrangePendingAsset();
+        let blockedCountDuringBackup: number | undefined;
+        mockUploadQueue.start.mockImplementationOnce(async (_jobs, _deviceId, _bucket, callbacks) => {
+          await callbacks.onAssetError?.('a1', new DeviceStorageFullError('a1'));
+          jest.advanceTimersByTime(1000);
+          blockedCountDuringBackup = store.getState().photos.sessionBlockedAssets;
+        });
+
+        await store.dispatch(runUploadThunk());
+
+        expect(blockedCountDuringBackup).toBe(1);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    test.each([
+      ['turns on downloading from iCloud', () => setICloudDownloadEnabledThunk(true)],
+      ['turns off downloading from iCloud', () => setICloudDownloadEnabledThunk(false)],
+      ['refreshes', () => forceRefreshThunk()],
+    ])(
+      'when the user %s with the backup paused, then the released assets count again as left to upload',
+      async (_, thunk) => {
+        const store = makeBackupStore({
+          isPaused: true,
+          syncStatus: 'paused',
+          sessionTotalAssets: 10,
+          sessionUploadedAssets: 2,
+          sessionBlockedAssets: 5,
+        });
+
+        await store.dispatch(thunk() as never);
+
+        expect(store.getState().photos).toMatchObject({
+          sessionTotalAssets: 10,
+          sessionUploadedAssets: 2,
+          sessionBlockedAssets: 0,
+        });
+      },
+    );
+
+    test('when space is freed with the backup paused, then the released assets count again as left to upload', async () => {
+      const store = makeBackupStore({
+        isPaused: true,
+        syncStatus: 'paused',
+        sessionTotalAssets: 10,
+        sessionUploadedAssets: 2,
+        sessionBlockedAssets: 5,
+        deviceStorageBlockedAssetCount: 5,
+        freeSpaceWhenStorageFull: FREE_SPACE_WHEN_FULL,
+      });
+      getFreeSpace.mockResolvedValue(FREE_SPACE_WHEN_FULL + MANY_FREED_BYTES);
+
+      await store.dispatch(runBackupCycleThunk());
+
+      expect(store.getState().photos).toMatchObject({ isPaused: true, sessionBlockedAssets: 0 });
     });
 
     test('when space is freed after an asset did not fit, then the free space is the one there was when it failed', async () => {
