@@ -1634,6 +1634,52 @@ describe('photosLocalDB month and day folder tracking', () => {
   });
 });
 
+describe('saving the result of an upload together with the photo details', () => {
+  const mediaInfo = {
+    fileName: 'IMG_0001.HEIC',
+    creationTime: 1_700_000_000_000,
+    width: 4032,
+    height: 3024,
+    duration: 0,
+    mediaType: 'photo',
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test.each([
+    ['uploaded', () => photosLocalDB.markSynced('asset-1', 'remote-1', 1000, undefined, mediaInfo), '\'synced\''],
+    [
+      'an uploaded live photo',
+      () => photosLocalDB.markSyncedLivePhoto('asset-1', 'remote-1', 1000, 'video-1', 'synced', undefined, mediaInfo),
+      'paired_video_remote_file_id',
+    ],
+    [
+      'an uploaded burst',
+      () => photosLocalDB.markSyncedBurst('asset-1', 'remote-1', 1000, 'burst-1', [], null, undefined, mediaInfo),
+      'burst_member_count',
+    ],
+    ['failed', () => photosLocalDB.markError('asset-1', 'network error', mediaInfo), '\'error\''],
+  ])(
+    'when a photo is saved as %s with its details, then both are written in a single transaction',
+    async (_description, saveResult, expectedSql) => {
+      const executeInTransaction = jest.fn().mockResolvedValue(undefined);
+      mockSqlite.transaction.mockImplementationOnce(async (_name, scope) => {
+        await scope({ executeSql: executeInTransaction });
+      });
+
+      await saveResult();
+
+      expect(executeInTransaction).toHaveBeenCalledTimes(2);
+      const [detailsCall, statusCall] = executeInTransaction.mock.calls;
+      expect(detailsCall[1]).toEqual(['asset-1', 'IMG_0001.HEIC', 1_700_000_000_000, 4032, 3024, 0, 'photo', 0, 0]);
+      expect(statusCall[0]).toContain(expectedSql);
+      expect(mockSqlite.executeSql).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe('photosLocalDB while closed', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -1651,6 +1697,8 @@ describe('photosLocalDB while closed', () => {
     await expect(photosLocalDB.markPendingBulk([{ assetId: 'asset-1' }])).rejects.toBeInstanceOf(
       PhotosDatabaseClosedError,
     );
+    await expect(photosLocalDB.restoreUndatedCloudDeleted()).rejects.toBeInstanceOf(PhotosDatabaseClosedError);
+    await expect(photosLocalDB.fillMissingMediaInfo([])).rejects.toBeInstanceOf(PhotosDatabaseClosedError);
     await expect(photosLocalDB.deleteCloudAsset('remote-1')).rejects.toBeInstanceOf(PhotosDatabaseClosedError);
     await expect(photosLocalDB.setMonthLastDeltaCheckAt('device-1', 2024, 6, 1)).rejects.toBeInstanceOf(
       PhotosDatabaseClosedError,

@@ -167,6 +167,19 @@ const statements = {
     WHERE ${TABLE_NAME}.status != 'synced';
   `,
 
+  getAssetIdsWithoutCreationTime: `SELECT asset_id FROM ${TABLE_NAME} WHERE creation_time IS NULL;`,
+
+  fillMissingMediaInfo: `
+    UPDATE ${TABLE_NAME} SET
+      file_name     = COALESCE(file_name, ?),
+      creation_time = COALESCE(creation_time, ?),
+      width         = COALESCE(width, ?),
+      height        = COALESCE(height, ?),
+      duration      = COALESCE(duration, ?),
+      media_type    = COALESCE(media_type, ?)
+    WHERE asset_id = ?;
+  `,
+
   cacheFileSize: `
     UPDATE ${TABLE_NAME} SET file_size = ? WHERE asset_id = ?;
   `,
@@ -195,8 +208,7 @@ const statements = {
     SELECT remote_file_id FROM ${TABLE_NAME}
     WHERE status = 'cloud_deleted'
       AND remote_file_id IS NOT NULL
-      AND creation_time >= ?
-      AND creation_time < ?;
+      AND (creation_time IS NULL OR (creation_time >= ? AND creation_time < ?));
   `,
   revertCloudDeleted: (placeholders: string) =>
     `UPDATE ${TABLE_NAME} SET status = 'synced', deleted_at = NULL WHERE status = 'cloud_deleted' AND remote_file_id IN (${placeholders});`,

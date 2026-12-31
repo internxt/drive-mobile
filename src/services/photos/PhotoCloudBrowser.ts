@@ -104,6 +104,8 @@ const DELTA_COVERAGE_MAX_AGE_DAYS = 7;
 const DELTA_COVERAGE_MAX_AGE_MS = DELTA_COVERAGE_MAX_AGE_DAYS * 24 * HOUR_MS;
 const MAX_LOGGED_FILES = 10;
 const UNCONFIRMED_DISCOVERED_AT = 0;
+/** Month where the cloud index files the assets whose creation time is unknown (`folderDate` 0). */
+const UNDATED_ASSETS_MONTH = '1970:1';
 
 /** What a delta pass applied to one month. */
 export interface DeltaMonthReport {
@@ -1556,6 +1558,9 @@ class PhotoCloudBrowserService {
       }
 
       for (const key of monthSet) {
+        if (key === UNDATED_ASSETS_MONTH) {
+          continue;
+        }
         const [year, month] = key.split(':').map(Number);
         if (!discoveredSet.has(`${deviceId}:${year}:${month}`)) {
           logger.info(

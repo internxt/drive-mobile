@@ -1,5 +1,6 @@
 import { AxiosResponseError } from '@internxt/sdk/dist/shared/types/errors';
 import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
+import * as MediaLibrary from 'expo-media-library/legacy';
 import appService from 'src/services/AppService';
 import asyncStorageService from 'src/services/AsyncStorageService';
 import errorService from 'src/services/ErrorService';
@@ -16,6 +17,7 @@ import { PhotosDatabaseClosedError, PhotosLocalDbNotReadyError } from 'src/servi
 import { BurstNativeModule } from 'src/services/photos/burst/BurstNativeModule';
 import { photosLocalDB } from 'src/services/photos/database/photosLocalDB';
 import { photosDeviceService } from 'src/services/photos/photosDeviceService';
+import { buildAssetMediaInfo } from 'src/services/photos/utils/buildAssetMediaInfo';
 import {
   isPermissionActive,
   photoPermissionService,
@@ -312,6 +314,24 @@ const prepareLocalDbThunk = createAsyncThunk<boolean, void, { state: RootState }
   },
 );
 
+/** Returns how many photos wrongly marked as deleted from the cloud were restored. */
+const fillMissingMediaInfo = async (scannedAssets: MediaLibrary.Asset[]): Promise<number> => {
+  const assetIdsWithoutCreationTime = await photosLocalDB.getAssetIdsWithoutCreationTime();
+  if (assetIdsWithoutCreationTime.size === 0) {
+    return 0;
+  }
+  // Must run before the dates are filled: it finds the photos by their missing date.
+  const restoredPhotosCount = await photosLocalDB.restoreUndatedCloudDeleted();
+  const assetsToFill = scannedAssets.filter((asset) => assetIdsWithoutCreationTime.has(asset.id));
+  await photosLocalDB.fillMissingMediaInfo(
+    assetsToFill.map((asset) => ({ assetId: asset.id, mediaInfo: buildAssetMediaInfo(asset, false) })),
+  );
+  logger.info(
+    `[Discovery] Filled the missing media info of ${assetsToFill.length} assets, restored ${restoredPhotosCount}`,
+  );
+  return restoredPhotosCount;
+};
+
 export const runDiscoveryThunk = createAsyncThunk<void, void, { state: RootState }>(
   'photos/runDiscovery',
   async (_, { getState, dispatch }) => {
@@ -325,6 +345,10 @@ export const runDiscoveryThunk = createAsyncThunk<void, void, { state: RootState
     try {
       await photosLocalDB.init();
       const scannedAssets = await PhotoAssetScanner.scanAll();
+      const restoredPhotosCount = await fillMissingMediaInfo(scannedAssets);
+      if (restoredPhotosCount > 0) {
+        dispatch(photosSlice.actions.incrementCloudFetchRevision());
+      }
       const { newAssets, editedAssets } = await PhotoDeduplicator.getAssetsToSync(scannedAssets);
 
       // BURST: detect which pending assets are burst representatives (iOS only, one batched native call).
@@ -334,16 +358,7 @@ export const runDiscoveryThunk = createAsyncThunk<void, void, { state: RootState
 
       const transformToPendingEntry = (asset: (typeof newAssets)[number]) => ({
         assetId: asset.id,
-        mediaInfo: {
-          fileName: asset.filename,
-          creationTime: asset.creationTime,
-          width: asset.width,
-          height: asset.height,
-          duration: asset.duration,
-          mediaType: asset.mediaType,
-          isLivePhoto: asset.mediaSubtypes?.includes('livePhoto') ?? false,
-          isBurst: burstIdSet.has(asset.id),
-        },
+        mediaInfo: buildAssetMediaInfo(asset, burstIdSet.has(asset.id)),
       });
 
       await Promise.all([

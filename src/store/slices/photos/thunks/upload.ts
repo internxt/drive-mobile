@@ -15,10 +15,17 @@ import {
   uploadCurrentPairedVideo,
   uploadSingleFile,
 } from 'src/services/photos/PhotoUploadService';
+import { BurstNativeModule } from 'src/services/photos/burst/BurstNativeModule';
 import { retryIncompleteBursts } from 'src/services/photos/burst/BurstUploadHandler';
 import { retryIncompleteLivePhotos } from 'src/services/photos/livePhoto/LivePhotoUploadHandler';
-import { AssetSyncStatus, photosLocalDB, SyncedUploadRefs } from 'src/services/photos/database/photosLocalDB';
+import {
+  AssetMediaInfo,
+  AssetSyncStatus,
+  photosLocalDB,
+  SyncedUploadRefs,
+} from 'src/services/photos/database/photosLocalDB';
 import { isPermissionActive } from 'src/services/photos/photoPermissionService';
+import { buildAssetMediaInfo } from 'src/services/photos/utils/buildAssetMediaInfo';
 import { logger } from '../../../../services/common';
 import { RootState } from '../../../index';
 import { storageSelectors } from '../../storage';
@@ -91,8 +98,12 @@ export const completeSyncForAsset = async (
   result: PhotoUploadResult,
   modificationTime: number,
   deviceId: string | null,
+  mediaInfo?: AssetMediaInfo,
 ): Promise<void> => {
   const status = result.burst ? null : await photosLocalDB.getStatus(assetId);
+
+  const isBurst = status?.isBurst || mediaInfo?.isBurst;
+  const isLivePhoto = status?.isLivePhoto || mediaInfo?.isLivePhoto;
 
   // Undefined fields here keep their existing asset_sync value only while the remote file is the
   // same; when it changes, they are cleared (keepForSameRemoteFile in markSynced*'s SQL).
@@ -114,12 +125,22 @@ export const completeSyncForAsset = async (
       result.burst.memberUuids,
       result.burst.memberUuids.length,
       uploadRefs,
+      mediaInfo,
     );
-  } else if (status?.isBurst) {
+  } else if (isBurst) {
     // BURST: representative detected in discovery (is_burst=1) but exportBurstMembers returned 0
     // members — most likely limited photo access ("Selected Photos"). Mark synced with
     // memberCount=null so the retry pass re-attempts member export on the next upload cycle.
-    await photosLocalDB.markSyncedBurst(assetId, result.photoUuid, modificationTime, assetId, [], null, uploadRefs);
+    await photosLocalDB.markSyncedBurst(
+      assetId,
+      result.photoUuid,
+      modificationTime,
+      assetId,
+      [],
+      null,
+      uploadRefs,
+      mediaInfo,
+    );
   } else if (result.pairedVideoUuid !== undefined) {
     await photosLocalDB.markSyncedLivePhoto(
       assetId,
@@ -128,12 +149,13 @@ export const completeSyncForAsset = async (
       result.pairedVideoUuid,
       'synced',
       uploadRefs,
+      mediaInfo,
     );
     if (status?.pairedVideoRemoteFileId) {
       await evictPreviousPairedVideo(status.pairedVideoRemoteFileId);
     }
-  } else if (status?.isLivePhoto) {
-    const isSameDriveEntry = status.remoteFileId === result.photoUuid;
+  } else if (isLivePhoto) {
+    const isSameDriveEntry = status?.remoteFileId === result.photoUuid;
     const keptPairedVideoRemoteFileId = isSameDriveEntry ? status.pairedVideoRemoteFileId : null;
     await photosLocalDB.markSyncedLivePhoto(
       assetId,
@@ -142,9 +164,10 @@ export const completeSyncForAsset = async (
       keptPairedVideoRemoteFileId,
       keptPairedVideoRemoteFileId ? 'outdated' : 'error',
       uploadRefs,
+      mediaInfo,
     );
   } else {
-    await photosLocalDB.markSynced(assetId, result.photoUuid, modificationTime, uploadRefs);
+    await photosLocalDB.markSynced(assetId, result.photoUuid, modificationTime, uploadRefs, mediaInfo);
   }
 
   // Always runs, regardless of which branch above wrote asset_sync — see recordSyncedAsset's
@@ -181,8 +204,9 @@ const finishAssetUpload = async (
   result: PhotoUploadResult,
   modificationTime: number,
   deviceId: string | null,
+  mediaInfo?: AssetMediaInfo,
 ): Promise<void> => {
-  await completeSyncForAsset(assetId, result, modificationTime, deviceId);
+  await completeSyncForAsset(assetId, result, modificationTime, deviceId, mediaInfo);
   dispatch(photosSlice.actions.removeUploadingAssetId(assetId));
   dispatch(photosSlice.actions.incrementTotalAssetsUploaded());
 };
@@ -204,6 +228,7 @@ const handleAssetUploadError = async (
   dispatch: UploadThunkDispatch,
   assetId: string,
   error: Error,
+  mediaInfo?: AssetMediaInfo,
 ): Promise<AssetErrorOutcome> => {
   dispatch(photosSlice.actions.removeUploadingAssetId(assetId));
   if (isQuotaExceededError(error)) {
@@ -215,7 +240,7 @@ const handleAssetUploadError = async (
     return 'aborted';
   }
   logger.error(`[Upload] Asset ${assetId} failed: ${error?.message ?? String(error)}`);
-  await photosLocalDB.markError(assetId, error.message);
+  await photosLocalDB.markError(assetId, error.message, mediaInfo);
   return 'failed';
 };
 
@@ -484,6 +509,13 @@ export const uploadAssetsManuallyThunk = createAsyncThunk<
     return;
   }
 
+  const burstRepresentativeIds = new Set(
+    await BurstNativeModule.getBurstRepresentativeIds(jobs.map((job) => job.asset.id)),
+  );
+  const mediaInfoByAssetId = new Map(
+    jobs.map(({ asset }) => [asset.id, buildAssetMediaInfo(asset, burstRepresentativeIds.has(asset.id))]),
+  );
+
   let uploadError: Error | null = null;
 
   await PhotoUploadQueue.start(
@@ -498,10 +530,10 @@ export const uploadAssetsManuallyThunk = createAsyncThunk<
         dispatch(photosSlice.actions.setAssetUploadProgress({ assetId, progress: ratio }));
       },
       onAssetDone: async (assetId, result, modificationTime) => {
-        await finishAssetUpload(dispatch, assetId, result, modificationTime, deviceId);
+        await finishAssetUpload(dispatch, assetId, result, modificationTime, deviceId, mediaInfoByAssetId.get(assetId));
       },
       onAssetError: async (assetId, error) => {
-        const errorOutcome = await handleAssetUploadError(dispatch, assetId, error);
+        const errorOutcome = await handleAssetUploadError(dispatch, assetId, error, mediaInfoByAssetId.get(assetId));
         if (errorOutcome !== 'aborted') {
           uploadError ??= error;
         }
