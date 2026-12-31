@@ -5,6 +5,7 @@ import { AbortError } from 'src/network/errors';
 import asyncStorageService from 'src/services/AsyncStorageService';
 import { HTTP_PAYMENT_REQUIRED } from 'src/services/common/httpStatusCodes';
 import { networkMonitorService, NetworkState, NetworkStateType } from 'src/services/NetworkMonitorService';
+import { BurstNativeModule } from 'src/services/photos/burst/BurstNativeModule';
 import { retryIncompleteBursts } from 'src/services/photos/burst/BurstUploadHandler';
 import { retryIncompleteLivePhotos } from 'src/services/photos/livePhoto/LivePhotoUploadHandler';
 import { PhotoAssetFetchService } from 'src/services/photos/PhotoAssetFetchService';
@@ -151,6 +152,9 @@ jest.mock('src/services/photos/database/photosLocalDB', () => ({
     markSyncedLivePhoto: jest.fn().mockResolvedValue(undefined),
     markSyncedBurst: jest.fn().mockResolvedValue(undefined),
     markError: jest.fn().mockResolvedValue(undefined),
+    getAssetIdsWithoutCreationTime: jest.fn().mockResolvedValue(new Set()),
+    restoreUndatedCloudDeleted: jest.fn().mockResolvedValue(undefined),
+    fillMissingMediaInfo: jest.fn().mockResolvedValue(undefined),
     getStatus: jest.fn().mockResolvedValue(null),
     getIncompleteBurstAssets: jest.fn().mockResolvedValue([]),
     getIncompleteLivePhotos: jest.fn().mockResolvedValue([]),
@@ -243,6 +247,9 @@ describe('photos slice', () => {
     mockPhotosLocalDB.markSynced.mockResolvedValue(undefined);
     mockPhotosLocalDB.markSyncedBurst.mockResolvedValue(undefined);
     mockPhotosLocalDB.markError.mockResolvedValue(undefined);
+    mockPhotosLocalDB.getAssetIdsWithoutCreationTime.mockResolvedValue(new Set());
+    mockPhotosLocalDB.restoreUndatedCloudDeleted.mockResolvedValue(undefined);
+    mockPhotosLocalDB.fillMissingMediaInfo.mockResolvedValue(undefined);
     mockPhotosLocalDB.getIncompleteBurstAssets.mockResolvedValue([]);
     mockPhotosLocalDB.getIncompleteLivePhotos.mockResolvedValue([]);
     mockPhotosLocalDB.resetPairedVideoAttempts.mockResolvedValue(undefined);
@@ -544,6 +551,38 @@ describe('photos slice', () => {
 
     expect(store.getState().photos.deviceId).toBe('existing-device-id');
     expect(mockPhotoDeviceManager.ensureDeviceFolder).toHaveBeenCalledTimes(1);
+  });
+
+  test('when the scan finds a photo saved without its date, then only that photo gets its details filled in', async () => {
+    const undatedPhoto = { id: 'undated', filename: 'IMG_0002.HEIC', creationTime: 1_700_000_000_000 };
+    const datedPhoto = { id: 'dated', filename: 'IMG_0003.HEIC', creationTime: 1_700_000_001_000 };
+    mockScanner.scanAll.mockResolvedValueOnce([undatedPhoto, datedPhoto] as never);
+    mockPhotosLocalDB.getAssetIdsWithoutCreationTime.mockResolvedValueOnce(new Set(['undated']));
+    const store = makeStore();
+    store.dispatch(photosSlice.actions.setState({ enabled: true }));
+
+    await store.dispatch(runDiscoveryThunk());
+
+    expect(mockPhotosLocalDB.fillMissingMediaInfo).toHaveBeenCalledTimes(1);
+    expect(mockPhotosLocalDB.fillMissingMediaInfo).toHaveBeenCalledWith([
+      {
+        assetId: 'undated',
+        mediaInfo: expect.objectContaining({ fileName: 'IMG_0002.HEIC', creationTime: 1_700_000_000_000 }),
+      },
+    ]);
+  });
+
+  test('when some photos have no date, then the ones wrongly marked as deleted are restored before the dates are filled in', async () => {
+    mockScanner.scanAll.mockResolvedValueOnce([{ id: 'undated', filename: 'IMG_0002.HEIC' }] as never);
+    mockPhotosLocalDB.getAssetIdsWithoutCreationTime.mockResolvedValueOnce(new Set(['undated']));
+    const store = makeStore();
+    store.dispatch(photosSlice.actions.setState({ enabled: true }));
+
+    await store.dispatch(runDiscoveryThunk());
+
+    const [restoreOrder] = mockPhotosLocalDB.restoreUndatedCloudDeleted.mock.invocationCallOrder;
+    const [fillOrder] = mockPhotosLocalDB.fillMissingMediaInfo.mock.invocationCallOrder;
+    expect(restoreOrder).toBeLessThan(fillOrder);
   });
 
   test('when backup is disabled and discovery runs, then no photos are scanned', async () => {
@@ -2351,6 +2390,26 @@ describe('photos slice', () => {
   describe('uploadAssetsManuallyThunk', () => {
     const makeSignal = () => new AbortController().signal;
 
+    const galleryPhoto = {
+      id: 'a1',
+      filename: 'IMG_0001.HEIC',
+      creationTime: 1_700_000_000_000,
+      width: 4032,
+      height: 3024,
+      duration: 0,
+      mediaType: 'photo',
+    };
+    const galleryPhotoMediaInfo = {
+      fileName: 'IMG_0001.HEIC',
+      creationTime: 1_700_000_000_000,
+      width: 4032,
+      height: 3024,
+      duration: 0,
+      mediaType: 'photo',
+      isLivePhoto: false,
+      isBurst: false,
+    };
+
     const makeReadyStore = () => {
       const store = makeStore();
       store.dispatch(
@@ -2365,7 +2424,7 @@ describe('photos slice', () => {
     };
 
     test('when the upload succeeds, then the asset is marked synced and removed from the uploading set', async () => {
-      mockScanner.getAssetsByIds.mockResolvedValueOnce([{ id: 'a1' }] as never);
+      mockScanner.getAssetsByIds.mockResolvedValueOnce([galleryPhoto] as never);
       mockUploadQueue.start.mockImplementationOnce(async (_jobs, _deviceId, _photosBucket, callbacks) => {
         callbacks.onAssetStart?.('a1');
         await callbacks.onAssetDone?.('a1', { photoUuid: 'remote-1' }, 12345);
@@ -2374,15 +2433,64 @@ describe('photos slice', () => {
 
       await store.dispatch(uploadAssetsManuallyThunk({ assetIds: ['a1'], signal: makeSignal() })).unwrap();
 
-      expect(mockPhotosLocalDB.markSynced).toHaveBeenCalledWith('a1', 'remote-1', 12345, {
-        thumbnailBucketId: undefined,
-        thumbnailBucketFile: undefined,
-        thumbnailType: undefined,
-        contentFileId: undefined,
-        bucket: undefined,
-      });
+      expect(mockPhotosLocalDB.markSynced).toHaveBeenCalledWith(
+        'a1',
+        'remote-1',
+        12345,
+        {
+          thumbnailBucketId: undefined,
+          thumbnailBucketFile: undefined,
+          thumbnailType: undefined,
+          contentFileId: undefined,
+          bucket: undefined,
+        },
+        galleryPhotoMediaInfo,
+      );
       expect(store.getState().photos.uploadingAssetIds).toEqual([]);
       expect(mockPhotosLocalDB.markPendingBulk).not.toHaveBeenCalled();
+    });
+
+    test('when a Live Photo the app had never seen is uploaded without its video, then it is saved as waiting for its video', async () => {
+      mockScanner.getAssetsByIds.mockResolvedValueOnce([{ ...galleryPhoto, mediaSubtypes: ['livePhoto'] }] as never);
+      mockUploadQueue.start.mockImplementationOnce(async (_jobs, _deviceId, _photosBucket, callbacks) => {
+        await callbacks.onAssetDone?.('a1', { photoUuid: 'remote-1' }, 12345);
+      });
+      const store = makeReadyStore();
+
+      await store.dispatch(uploadAssetsManuallyThunk({ assetIds: ['a1'], signal: makeSignal() })).unwrap();
+
+      expect(mockPhotosLocalDB.markSyncedLivePhoto).toHaveBeenCalledWith(
+        'a1',
+        'remote-1',
+        12345,
+        null,
+        'error',
+        expect.anything(),
+        { ...galleryPhotoMediaInfo, isLivePhoto: true },
+      );
+    });
+
+    test('when a burst the app had never seen is uploaded without its other photos, then it is saved as incomplete', async () => {
+      const burstQuery = jest.spyOn(BurstNativeModule, 'getBurstRepresentativeIds').mockResolvedValue(['a1']);
+      mockScanner.getAssetsByIds.mockResolvedValueOnce([galleryPhoto] as never);
+      mockUploadQueue.start.mockImplementationOnce(async (_jobs, _deviceId, _photosBucket, callbacks) => {
+        await callbacks.onAssetDone?.('a1', { photoUuid: 'remote-1' }, 12345);
+      });
+      const store = makeReadyStore();
+
+      await store.dispatch(uploadAssetsManuallyThunk({ assetIds: ['a1'], signal: makeSignal() })).unwrap();
+
+      expect(mockPhotosLocalDB.markSyncedBurst).toHaveBeenCalledWith(
+        'a1',
+        'remote-1',
+        12345,
+        'a1',
+        [],
+        null,
+        expect.anything(),
+        { ...galleryPhotoMediaInfo, isBurst: true },
+      );
+      burstQuery.mockRestore();
     });
 
     test('when the upload succeeds, then the asset is not added to sessionCompletedAssetIds', async () => {
@@ -2398,7 +2506,7 @@ describe('photos slice', () => {
     });
 
     test('when the upload fails, then the asset is marked errored and the thunk rejects', async () => {
-      mockScanner.getAssetsByIds.mockResolvedValueOnce([{ id: 'a1' }] as never);
+      mockScanner.getAssetsByIds.mockResolvedValueOnce([galleryPhoto] as never);
       const uploadError = Object.assign(new Error('network error'), { name: 'Error' });
       mockUploadQueue.start.mockImplementationOnce(async (_jobs, _deviceId, _photosBucket, callbacks) => {
         await callbacks.onAssetError?.('a1', uploadError);
@@ -2409,7 +2517,7 @@ describe('photos slice', () => {
         store.dispatch(uploadAssetsManuallyThunk({ assetIds: ['a1'], signal: makeSignal() })).unwrap(),
       ).rejects.toMatchObject({ message: 'network error' });
 
-      expect(mockPhotosLocalDB.markError).toHaveBeenCalledWith('a1', 'network error');
+      expect(mockPhotosLocalDB.markError).toHaveBeenCalledWith('a1', 'network error', galleryPhotoMediaInfo);
     });
 
     test('when wifi-only is enabled and the device is on cellular, then the upload is blocked and the queue never starts', async () => {
@@ -2507,6 +2615,7 @@ describe('completing the sync of a Live Photo whose video could not be uploaded'
       'video-remote-1',
       'outdated',
       expect.anything(),
+      undefined,
     );
   });
 
@@ -2524,6 +2633,7 @@ describe('completing the sync of a Live Photo whose video could not be uploaded'
       null,
       'error',
       expect.anything(),
+      undefined,
     );
   });
 
@@ -2539,6 +2649,7 @@ describe('completing the sync of a Live Photo whose video could not be uploaded'
       null,
       'error',
       expect.anything(),
+      undefined,
     );
   });
 
@@ -2595,6 +2706,7 @@ describe('completing the sync of a Live Photo whose video could not be uploaded'
       null,
       'error',
       expect.anything(),
+      undefined,
     );
   });
 });

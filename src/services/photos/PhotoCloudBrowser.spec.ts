@@ -1264,6 +1264,22 @@ describe('PhotoCloudBrowser.syncAllHistory', () => {
     expect(mockPhotosLocalDB.deleteCloudAsset).toHaveBeenCalledWith('synced-remote-uuid');
   });
 
+  test('when a photo was filed without its date and other months are gone from the cloud, then only the photos of those months are marked as deleted', async () => {
+    mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
+    mockPhotosLocalDB.getCloudAssetMonthsByDevice.mockResolvedValue([
+      { year: 1970, month: 1 },
+      { year: 2024, month: 6 },
+    ]);
+    mockPhotosLocalDB.getCloudAssetRemoteIdsByDeviceAndMonth.mockImplementation(
+      async (_deviceId, year) => new Set([year === 1970 ? 'undated-photo' : 'june-photo']),
+    );
+
+    await photoCloudBrowser.syncAllHistory({ currentDeviceId: 'd1-uuid' });
+
+    expect(mockPhotosLocalDB.markCloudDeleted).toHaveBeenCalledTimes(1);
+    expect(mockPhotosLocalDB.markCloudDeleted).toHaveBeenCalledWith('june-photo');
+  });
+
   test('when an asset previously marked as deleted from the cloud is found in the cloud again, then it is reverted back to synced', async () => {
     mockDeviceService.listDevices.mockResolvedValueOnce([makeDevice('d1-uuid', 'Internxt iPhone')]);
     const year = makeFolder('y-uuid', '2024');

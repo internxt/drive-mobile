@@ -218,6 +218,14 @@ const statements = {
 
   linkPhotoToPairedVideo: `UPDATE ${TABLE_NAME} SET is_live_photo = 1, live_photo_role = '${LIVE_PHOTO_ROLE.photo}', paired_remote_file_id = ? WHERE remote_file_id = ? AND (live_photo_role IS NULL OR live_photo_role = '${LIVE_PHOTO_ROLE.photo}');`,
 
+  // discovered_at is 0 until the file has been seen in the cloud.
+  restoreUndatedCloudDeleted: `
+    UPDATE ${assetSyncTable.TABLE_NAME} SET status = 'synced', deleted_at = NULL
+    WHERE status = 'cloud_deleted'
+      AND creation_time IS NULL
+      AND remote_file_id IN (SELECT remote_file_id FROM ${TABLE_NAME} WHERE discovered_at != 0);
+  `,
+
   delete: `DELETE FROM ${TABLE_NAME} WHERE remote_file_id = ?;`,
   unpairPhotosOfDeletedVideo: `UPDATE ${TABLE_NAME} SET is_live_photo = 0, live_photo_role = NULL, paired_remote_file_id = NULL WHERE paired_remote_file_id = ? AND live_photo_role = '${LIVE_PHOTO_ROLE.photo}';`,
   deleteByDevice: `DELETE FROM ${TABLE_NAME} WHERE device_id = ?;`,

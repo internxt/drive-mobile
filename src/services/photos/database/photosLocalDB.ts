@@ -507,19 +507,75 @@ class PhotosLocalDB {
     );
   }
 
+  /**
+   * Runs a statement that sets the final status of an asset. When `mediaInfo` is given, the asset is
+   * registered with it first, in the same transaction, so its row never shows up as pending.
+   */
+  private async executeStatusUpdate(params: {
+    assetId: string;
+    statement: string;
+    statementParams: (string | number | null)[];
+    mediaInfo?: AssetMediaInfo;
+  }): Promise<void> {
+    const { assetId, statement, statementParams, mediaInfo } = params;
+    this.ensureOpen();
+    if (!mediaInfo) {
+      await sqliteService.executeSql(DB_NAME, statement, statementParams);
+      return;
+    }
+    await sqliteService.transaction(DB_NAME, async (tx) => {
+      await tx.executeSql(assetSyncTable.statements.markPending, toMarkPendingParams(assetId, mediaInfo));
+      await tx.executeSql(statement, statementParams);
+    });
+  }
+
+  /** Returns the assets whose creation time is unknown, whatever their status. */
+  async getAssetIdsWithoutCreationTime(): Promise<Set<string>> {
+    this.ensureOpen();
+    const rows = await sqliteService.getAllAsync<{ asset_id: string }>(
+      DB_NAME,
+      assetSyncTable.statements.getAssetIdsWithoutCreationTime,
+    );
+    return new Set(rows.map((row) => row.asset_id));
+  }
+
+  /** Marks as synced the assets without a creation time that are `cloud_deleted` but whose file is in the cloud index. */
+  async restoreUndatedCloudDeleted(): Promise<void> {
+    this.ensureOpen();
+    await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.restoreUndatedCloudDeleted);
+  }
+
+  /** Fills the name, dates and dimensions the given assets don't have yet. Keeps their status and existing values. */
+  async fillMissingMediaInfo(entries: Array<{ assetId: string; mediaInfo: AssetMediaInfo }>): Promise<void> {
+    this.ensureOpen();
+    await sqliteService.executeBulk(
+      DB_NAME,
+      assetSyncTable.statements.fillMissingMediaInfo,
+      entries.map(({ assetId, mediaInfo }) => [
+        mediaInfo.fileName,
+        mediaInfo.creationTime,
+        mediaInfo.width,
+        mediaInfo.height,
+        mediaInfo.duration,
+        mediaInfo.mediaType,
+        assetId,
+      ]),
+    );
+  }
+
   async markSynced(
     assetId: string,
     remoteFileId: string,
     modificationTime: number | null,
     uploadRefs?: SyncedUploadRefs,
+    mediaInfo?: AssetMediaInfo,
   ): Promise<void> {
-    this.ensureOpen();
-    await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.markSynced, [
+    await this.executeStatusUpdate({
       assetId,
-      remoteFileId,
-      modificationTime,
-      ...toUploadRefParams(uploadRefs),
-    ]);
+      statement: assetSyncTable.statements.markSynced,
+      statementParams: [assetId, remoteFileId, modificationTime, ...toUploadRefParams(uploadRefs)],
+      mediaInfo,
+    });
   }
 
   async markSyncedLivePhoto(
@@ -529,16 +585,21 @@ class PhotosLocalDB {
     pairedVideoRemoteFileId: string | null,
     pairedVideoStatus: PairedVideoStatus,
     uploadRefs?: SyncedUploadRefs,
+    mediaInfo?: AssetMediaInfo,
   ): Promise<void> {
-    this.ensureOpen();
-    await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.markSyncedLivePhoto, [
+    await this.executeStatusUpdate({
       assetId,
-      remoteFileId,
-      modificationTime,
-      pairedVideoRemoteFileId,
-      pairedVideoStatus,
-      ...toUploadRefParams(uploadRefs),
-    ]);
+      statement: assetSyncTable.statements.markSyncedLivePhoto,
+      statementParams: [
+        assetId,
+        remoteFileId,
+        modificationTime,
+        pairedVideoRemoteFileId,
+        pairedVideoStatus,
+        ...toUploadRefParams(uploadRefs),
+      ],
+      mediaInfo,
+    });
   }
 
   async resetErrorsToPending(): Promise<void> {
@@ -546,9 +607,13 @@ class PhotosLocalDB {
     await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.resetErrorsToPending);
   }
 
-  async markError(assetId: string, errorMessage?: string): Promise<void> {
-    this.ensureOpen();
-    await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.markError, [assetId, errorMessage ?? null]);
+  async markError(assetId: string, errorMessage?: string, mediaInfo?: AssetMediaInfo): Promise<void> {
+    await this.executeStatusUpdate({
+      assetId,
+      statement: assetSyncTable.statements.markError,
+      statementParams: [assetId, errorMessage ?? null],
+      mediaInfo,
+    });
   }
 
   async getAssetUploadErroredCount(): Promise<number> {
@@ -638,6 +703,7 @@ class PhotosLocalDB {
     return new Set(rows.map((r) => r.remote_file_id));
   }
 
+  /** Returns the assets marked `cloud_deleted` created in the given month, plus the ones without a creation time. */
   async getCloudDeletedRemoteIdsByCreationMonth(year: number, month: number): Promise<Set<string>> {
     const startMs = new Date(year, month - 1, 1).getTime();
     const endMs = new Date(year, month, 1).getTime();
@@ -1004,17 +1070,22 @@ class PhotosLocalDB {
     memberUuids: string[],
     memberCount: number | null,
     uploadRefs?: SyncedUploadRefs,
+    mediaInfo?: AssetMediaInfo,
   ): Promise<void> {
-    this.ensureOpen();
-    await sqliteService.executeSql(DB_NAME, assetSyncTable.statements.markSyncedBurst, [
+    await this.executeStatusUpdate({
       assetId,
-      remoteFileId,
-      modificationTime,
-      burstId,
-      JSON.stringify(memberUuids),
-      memberCount,
-      ...toUploadRefParams(uploadRefs),
-    ]);
+      statement: assetSyncTable.statements.markSyncedBurst,
+      statementParams: [
+        assetId,
+        remoteFileId,
+        modificationTime,
+        burstId,
+        JSON.stringify(memberUuids),
+        memberCount,
+        ...toUploadRefParams(uploadRefs),
+      ],
+      mediaInfo,
+    });
   }
 
   /**
