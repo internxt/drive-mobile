@@ -27,6 +27,7 @@ const photosState = {
   syncStatus: 'idle',
   sessionTotalAssets: 0,
   sessionUploadedAssets: 0,
+  sessionBlockedAssets: 0,
   isFetchingCloudHistory: false,
   isPaused: false,
   pendingBackupAssets: 0,
@@ -198,6 +199,24 @@ describe('usePhotosTimeline', () => {
     expect(result.current.timelineDateGroups).toBe(previousGroups);
     expect(result.current.syncStatusInputs).not.toBe(previousInputs);
     expect(result.current.syncStatusInputs).toMatchObject({ remainingCount: 3, backupProgress: 0.4 });
+  });
+
+  test('when some photos of a backup are put on hold, then they count as processed and not as left to upload', () => {
+    const backupState = {
+      ...photosState,
+      syncStatus: 'uploading',
+      sessionTotalAssets: 10,
+      sessionUploadedAssets: 2,
+      sessionBlockedAssets: 5,
+    };
+    mockUseAppSelector.mockImplementation(
+      (selector: (s: { photos: typeof photosState; app: typeof appState }) => unknown) =>
+        selector({ photos: backupState, app: appState }),
+    );
+
+    const { result } = renderHook(() => usePhotosTimeline(null));
+
+    expect(result.current.syncStatusInputs).toMatchObject({ remainingCount: 3, backupProgress: 0.7 });
   });
 
   test('when the app language changes, then the day headers are shown in the new language', () => {

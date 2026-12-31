@@ -52,6 +52,7 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
   const syncStatus = useAppSelector((state) => state.photos.syncStatus);
   const sessionTotalAssets = useAppSelector((state) => state.photos.sessionTotalAssets);
   const sessionUploadedAssets = useAppSelector((state) => state.photos.sessionUploadedAssets);
+  const sessionBlockedAssets = useAppSelector((state) => state.photos.sessionBlockedAssets);
   const isFetchingCloudHistory = useAppSelector((state) => state.photos.isFetchingCloudHistory);
   const isPaused = useAppSelector((state) => state.photos.isPaused);
   const pendingBackupAssets = useAppSelector((state) => state.photos.pendingBackupAssets);
@@ -99,10 +100,11 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
   const timelineDateGroups = useMemo(() => mergedGroups.map((group) => ({ group })), [mergedGroups]);
 
   const syncStatusInputs = useMemo(() => {
-    const sessionRemaining = Math.max(0, sessionTotalAssets - sessionUploadedAssets);
+    const sessionProcessedAssets = sessionUploadedAssets + sessionBlockedAssets;
+    const sessionRemaining = Math.max(0, sessionTotalAssets - sessionProcessedAssets);
     const pausedFromColdStart = isPaused && sessionTotalAssets === 0 && sessionUploadedAssets === 0;
     const remainingCount = pausedFromColdStart ? pendingBackupAssets : sessionRemaining;
-    const backupProgress = sessionTotalAssets > 0 ? sessionUploadedAssets / sessionTotalAssets : undefined;
+    const backupProgress = sessionTotalAssets > 0 ? sessionProcessedAssets / sessionTotalAssets : undefined;
     return {
       syncStatus,
       remainingCount,
@@ -116,6 +118,7 @@ export const usePhotosTimeline = (deviceFilterId?: string | null): PhotosTimelin
     syncStatus,
     sessionTotalAssets,
     sessionUploadedAssets,
+    sessionBlockedAssets,
     isFetchingCloudHistory,
     isPaused,
     pendingBackupAssets,

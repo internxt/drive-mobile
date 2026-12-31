@@ -73,6 +73,7 @@ export interface PhotosState {
   photosBucket: string | null;
   sessionTotalAssets: number;
   sessionUploadedAssets: number;
+  sessionBlockedAssets: number;
   cloudFetchRevision: number;
   isFetchingCloudHistory: boolean;
   disabledReason: PhotosDisabledReason;
@@ -105,6 +106,7 @@ const initialState: PhotosState = {
   photosBucket: null,
   sessionTotalAssets: 0,
   sessionUploadedAssets: 0,
+  sessionBlockedAssets: 0,
   cloudFetchRevision: 0,
   isFetchingCloudHistory: false,
   disabledReason: null,
@@ -441,6 +443,7 @@ const retryDeviceStorageBlocks = async (dispatch: ThunkDispatch<RootState, unkno
   await photosLocalDB.clearUploadBlocks('device_storage');
   dispatch(photosSlice.actions.setDeviceStorageBlockedAssetCount(0));
   dispatch(photosSlice.actions.setIsDeviceStorageBannerDismissed(false));
+  dispatch(photosSlice.actions.resetSessionBlockedAssets());
 };
 
 const releaseDeviceStorageBlocksIfSpaceWasFreed = async (
@@ -457,6 +460,7 @@ const releaseDeviceStorageBlocksIfSpaceWasFreed = async (
       logger.info('[Photos] Device storage was freed, retrying the assets that did not fit');
       await photosLocalDB.clearUploadBlocks('device_storage');
       dispatch(photosSlice.actions.setDeviceStorageBlockedAssetCount(0));
+      dispatch(photosSlice.actions.resetSessionBlockedAssets());
     }
   } catch (error) {
     logger.warn(`[Photos] Failed to check whether device storage was freed: ${error}`);
@@ -599,10 +603,12 @@ export const setICloudDownloadEnabledThunk = createAsyncThunk<void, boolean, { s
     if (!isICloudDownloadEnabled) {
       await photosLocalDB.clearUploadBlocks('device_storage');
       dispatch(photosSlice.actions.setDeviceStorageBlockedAssetCount(0));
+      dispatch(photosSlice.actions.resetSessionBlockedAssets());
       return;
     }
     await photosLocalDB.clearUploadBlocks('icloud_only');
     await PhotoUploadQueue.waitForCycleEnd();
+    dispatch(photosSlice.actions.resetSessionBlockedAssets());
     dispatch(runBackupCycleThunk());
   },
 );
@@ -691,6 +697,13 @@ export const photosSlice = createSlice({
     setSessionUploadTotalAssets: (state, action: PayloadAction<number>) => {
       state.sessionTotalAssets = action.payload;
       state.sessionUploadedAssets = 0;
+      state.sessionBlockedAssets = 0;
+    },
+    addSessionBlockedAssets: (state, action: PayloadAction<number>) => {
+      state.sessionBlockedAssets += action.payload;
+    },
+    resetSessionBlockedAssets: (state) => {
+      state.sessionBlockedAssets = 0;
     },
     incrementSessionUploadedAssets: (state) => {
       state.sessionUploadedAssets += 1;
