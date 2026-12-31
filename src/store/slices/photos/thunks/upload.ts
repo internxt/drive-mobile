@@ -417,7 +417,6 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
         disabledReason: finalDisabledReason,
         syncStatus: finalSyncStatus,
         sessionUploadedAssets: finalSessionUploadedAssets,
-        selectedAlbumIds: finalSelectedAlbumIds,
       } = getState().photos;
 
       if (finalSyncStatus === 'paused-no-wifi' || finalSyncStatus === 'paused-no-connection') {
@@ -433,9 +432,10 @@ export const runUploadThunk = createAsyncThunk<void, { bypassEnabled?: boolean }
           .uploadManifest(deviceId, photosBucket)
           .catch((err) => logger.error('[Upload] Failed to upload sync manifest', err));
       }
-      const hasSelectionChanged = finalSelectedAlbumIds !== selectedAlbumIds;
-      const canRestartCycle = !hasSelectionChanged && !finalIsPaused && finalDisabledReason === null;
-      if (canRestartCycle && hasUploadSomeAssets && (await hasRemainingAssets())) {
+      const canRestartCycle = !finalIsPaused && finalDisabledReason === null;
+      const shouldRestartCycle = canRestartCycle && hasUploadSomeAssets && (await hasRemainingAssets());
+      const hasSelectionChanged = getState().photos.selectedAlbumIds !== selectedAlbumIds;
+      if (shouldRestartCycle && !hasSelectionChanged) {
         logger.info('[Upload] Work remains after this cycle — restarting');
         dispatch(runBackupCycleThunk());
       }
