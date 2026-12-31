@@ -153,7 +153,7 @@ jest.mock('src/services/photos/database/photosLocalDB', () => ({
     markSyncedBurst: jest.fn().mockResolvedValue(undefined),
     markError: jest.fn().mockResolvedValue(undefined),
     getAssetIdsWithoutCreationTime: jest.fn().mockResolvedValue(new Set()),
-    restoreUndatedCloudDeleted: jest.fn().mockResolvedValue(undefined),
+    restoreUndatedCloudDeleted: jest.fn().mockResolvedValue(0),
     fillMissingMediaInfo: jest.fn().mockResolvedValue(undefined),
     getStatus: jest.fn().mockResolvedValue(null),
     getIncompleteBurstAssets: jest.fn().mockResolvedValue([]),
@@ -248,7 +248,7 @@ describe('photos slice', () => {
     mockPhotosLocalDB.markSyncedBurst.mockResolvedValue(undefined);
     mockPhotosLocalDB.markError.mockResolvedValue(undefined);
     mockPhotosLocalDB.getAssetIdsWithoutCreationTime.mockResolvedValue(new Set());
-    mockPhotosLocalDB.restoreUndatedCloudDeleted.mockResolvedValue(undefined);
+    mockPhotosLocalDB.restoreUndatedCloudDeleted.mockResolvedValue(0);
     mockPhotosLocalDB.fillMissingMediaInfo.mockResolvedValue(undefined);
     mockPhotosLocalDB.getIncompleteBurstAssets.mockResolvedValue([]);
     mockPhotosLocalDB.getIncompleteLivePhotos.mockResolvedValue([]);
@@ -584,6 +584,23 @@ describe('photos slice', () => {
     const [fillOrder] = mockPhotosLocalDB.fillMissingMediaInfo.mock.invocationCallOrder;
     expect(restoreOrder).toBeLessThan(fillOrder);
   });
+
+  test.each([
+    { situation: 'some photos are restored', restoredPhotosCount: 2, expectedRefreshCount: 1 },
+    { situation: 'no photo is restored', restoredPhotosCount: 0, expectedRefreshCount: 0 },
+  ])(
+    'when $situation during discovery, then the cloud photos on screen are refreshed $expectedRefreshCount times',
+    async ({ restoredPhotosCount, expectedRefreshCount }) => {
+      mockPhotosLocalDB.getAssetIdsWithoutCreationTime.mockResolvedValueOnce(new Set(['undated']));
+      mockPhotosLocalDB.restoreUndatedCloudDeleted.mockResolvedValueOnce(restoredPhotosCount);
+      const store = makeStore();
+      store.dispatch(photosSlice.actions.setState({ enabled: true }));
+
+      await store.dispatch(runDiscoveryThunk());
+
+      expect(store.getState().photos.cloudFetchRevision).toBe(expectedRefreshCount);
+    },
+  );
 
   test('when backup is disabled and discovery runs, then no photos are scanned', async () => {
     const store = makeStore();

@@ -314,18 +314,22 @@ const prepareLocalDbThunk = createAsyncThunk<boolean, void, { state: RootState }
   },
 );
 
-const fillMissingMediaInfo = async (scannedAssets: MediaLibrary.Asset[]): Promise<void> => {
+/** Returns how many photos wrongly marked as deleted from the cloud were restored. */
+const fillMissingMediaInfo = async (scannedAssets: MediaLibrary.Asset[]): Promise<number> => {
   const assetIdsWithoutCreationTime = await photosLocalDB.getAssetIdsWithoutCreationTime();
   if (assetIdsWithoutCreationTime.size === 0) {
-    return;
+    return 0;
   }
   // Must run before the dates are filled: it finds the photos by their missing date.
-  await photosLocalDB.restoreUndatedCloudDeleted();
+  const restoredPhotosCount = await photosLocalDB.restoreUndatedCloudDeleted();
   const assetsToFill = scannedAssets.filter((asset) => assetIdsWithoutCreationTime.has(asset.id));
   await photosLocalDB.fillMissingMediaInfo(
     assetsToFill.map((asset) => ({ assetId: asset.id, mediaInfo: buildAssetMediaInfo(asset, false) })),
   );
-  logger.info(`[Discovery] Filled the missing media info of ${assetsToFill.length} assets`);
+  logger.info(
+    `[Discovery] Filled the missing media info of ${assetsToFill.length} assets, restored ${restoredPhotosCount}`,
+  );
+  return restoredPhotosCount;
 };
 
 export const runDiscoveryThunk = createAsyncThunk<void, void, { state: RootState }>(
@@ -341,7 +345,10 @@ export const runDiscoveryThunk = createAsyncThunk<void, void, { state: RootState
     try {
       await photosLocalDB.init();
       const scannedAssets = await PhotoAssetScanner.scanAll();
-      await fillMissingMediaInfo(scannedAssets);
+      const restoredPhotosCount = await fillMissingMediaInfo(scannedAssets);
+      if (restoredPhotosCount > 0) {
+        dispatch(photosSlice.actions.incrementCloudFetchRevision());
+      }
       const { newAssets, editedAssets } = await PhotoDeduplicator.getAssetsToSync(scannedAssets);
 
       // BURST: detect which pending assets are burst representatives (iOS only, one batched native call).

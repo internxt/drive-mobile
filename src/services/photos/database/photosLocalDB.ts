@@ -539,10 +539,18 @@ class PhotosLocalDB {
     return new Set(rows.map((row) => row.asset_id));
   }
 
-  /** Marks as synced the assets without a creation time that are `cloud_deleted` but whose file is in the cloud index. */
-  async restoreUndatedCloudDeleted(): Promise<void> {
+  /**
+   * Marks as synced the assets without a creation time that are `cloud_deleted` but whose file is in the cloud index.
+   *
+   * @returns How many assets were restored.
+   */
+  async restoreUndatedCloudDeleted(): Promise<number> {
     this.ensureOpen();
-    await sqliteService.executeSql(DB_NAME, cloudAssetTable.statements.restoreUndatedCloudDeleted);
+    const [restoreResult] = await sqliteService.executeSql(
+      DB_NAME,
+      cloudAssetTable.statements.restoreUndatedCloudDeleted,
+    );
+    return restoreResult.changes;
   }
 
   /** Fills the name, dates and dimensions the given assets don't have yet. Keeps their status and existing values. */
