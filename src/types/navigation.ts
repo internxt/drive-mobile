@@ -128,6 +128,7 @@ export type SettingsStackParamList = {
   Account: undefined;
   Storage: undefined;
   Security: undefined;
+  BackupFolders: undefined;
 };
 
 export type SettingsScreenProps<Screen extends keyof SettingsStackParamList> = CompositeScreenProps<
