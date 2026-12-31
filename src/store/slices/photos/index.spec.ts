@@ -202,6 +202,20 @@ const makeStore = () => {
   return { ...store, dispatch: store.dispatch as AppDispatch };
 };
 
+const makeStoreReadyToUpload = () => {
+  const store = makeStore();
+  store.dispatch(
+    photosSlice.actions.setState({
+      enabled: true,
+      permissionStatus: 'granted',
+      deviceId: 'device-1',
+      photosBucket: 'photos-bucket-1',
+      networkCondition: 'wifi-and-data',
+    }),
+  );
+  return store;
+};
+
 const flushAsyncWork = async () => {
   for (let i = 0; i < 5; i++) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -304,7 +318,7 @@ describe('photos slice', () => {
       disabledReason: null,
       sessionCompletedAssetIds: [],
       assetUploadErroredCount: 0,
-      selectedAlbumIds: null,
+      selectedAlbumIds: ['camera'],
     };
     mockAsyncStorage.getItem.mockResolvedValueOnce(JSON.stringify(saved));
 
@@ -314,6 +328,7 @@ describe('photos slice', () => {
     expect(store.getState().photos.enabled).toBe(true);
     expect(store.getState().photos.networkCondition).toBe('wifi-and-data');
     expect(store.getState().photos.permissionStatus).toBe('granted');
+    expect(store.getState().photos.selectedAlbumIds).toEqual(['camera']);
   });
 
   test('when the app restarts and volatile state was previously persisted, then volatile state is not restored', async () => {
@@ -656,6 +671,15 @@ describe('photos slice', () => {
 
       expect(getPersistedState().selectedAlbumIds).toEqual(['screenshots']);
       expect(mockScanner.scanAll).not.toHaveBeenCalled();
+    });
+
+    test('when the user deselects every folder, then no photo stays pending', async () => {
+      const store = makeStoreWithSelection({ selectedAlbumIds: null });
+
+      await store.dispatch(setSelectedAlbumsThunk([]));
+      await flushAsyncWork();
+
+      expect(mockPhotosLocalDB.removePendingAssetsExcept).toHaveBeenCalledWith(new Set());
     });
 
     test('when photos are being uploaded, then the upload stops before scanning with the new folders', async () => {
@@ -2018,20 +2042,12 @@ describe('photos slice', () => {
         store.dispatch(photosSlice.actions.setState({ selectedAlbumIds: ['screenshots'] }));
         PhotoUploadQueue.abortAll();
       });
-      const store = makeStore();
-      store.dispatch(
-        photosSlice.actions.setState({
-          enabled: true,
-          permissionStatus: 'granted',
-          deviceId: 'device-1',
-          photosBucket: 'photos-bucket-1',
-          networkCondition: 'wifi-and-data',
-        }),
-      );
+      const store = makeStoreReadyToUpload();
 
       await store.dispatch(runUploadThunk());
       await flushAsyncWork();
 
+      expect(store.getState().photos.sessionUploadedAssets).toBe(1);
       expect(mockPhotoDeviceManager.ensureDeviceFolder).not.toHaveBeenCalled();
     });
 
@@ -2045,21 +2061,13 @@ describe('photos slice', () => {
       mockUploadQueue.start.mockImplementationOnce(async (jobs, deviceId, bucket, callbacks) => {
         await callbacks.onAssetDone?.('a1', { photoUuid: 'u1' } as never, 1);
       });
-      const store = makeStore();
-      store.dispatch(
-        photosSlice.actions.setState({
-          enabled: true,
-          permissionStatus: 'granted',
-          deviceId: 'device-1',
-          photosBucket: 'photos-bucket-1',
-          networkCondition: 'wifi-and-data',
-        }),
-      );
+      const store = makeStoreReadyToUpload();
 
       await store.dispatch(runUploadThunk());
       await flushAsyncWork();
 
       expect(store.getState().photos.selectedAlbumIds).toEqual(['screenshots']);
+      expect(store.getState().photos.sessionUploadedAssets).toBe(1);
       expect(mockPhotoDeviceManager.ensureDeviceFolder).not.toHaveBeenCalled();
     });
 
@@ -2072,16 +2080,7 @@ describe('photos slice', () => {
         PhotoUploadQueue.abortAll();
         await store.dispatch(runUploadThunk());
       });
-      const store = makeStore();
-      store.dispatch(
-        photosSlice.actions.setState({
-          enabled: true,
-          permissionStatus: 'granted',
-          deviceId: 'device-1',
-          photosBucket: 'photos-bucket-1',
-          networkCondition: 'wifi-and-data',
-        }),
-      );
+      const store = makeStoreReadyToUpload();
 
       await store.dispatch(runUploadThunk());
       await flushAsyncWork();
